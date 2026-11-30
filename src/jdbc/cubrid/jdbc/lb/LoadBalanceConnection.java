@@ -2778,9 +2778,6 @@ public class LoadBalanceConnection extends CUBRIDConnection {
         return rwMetaForCmd;
     }
 
-    /**
-     * Drops cached DatabaseMetaData bound to a physical connection replaced by failover/restore.
-     */
     /** A failback moved {@code leg} home to {@code endpoint}. */
     void legMovedHome(final SessionLeg leg, final Endpoint endpoint) {
         invalidateMetaDataCache();
@@ -2791,6 +2788,9 @@ public class LoadBalanceConnection extends CUBRIDConnection {
         }
     }
 
+    /**
+     * Drops cached DatabaseMetaData bound to a physical connection replaced by failover/restore.
+     */
     private void invalidateMetaDataCache() {
         rwMetaForCmd = null;
     }

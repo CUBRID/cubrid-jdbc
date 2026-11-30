@@ -664,10 +664,6 @@ public class KeywordSqlClassifierTest {
         assertEquals(SqlClassification.UNKNOWN, classifier.classify("select last_insert_id()"));
     }
 
-    /**
-     * {@code ROW_COUNT()} reports on the statement before it in its own session, so it runs on the
-     * leg that statement ran on; anything else that keeps a statement off the read leg still does.
-     */
     /** SHOW TRACE reports the last query of its own session, so it runs where that query ran. */
     @Test
     public void assertShowTraceFollowsThePreviousStatement() {
@@ -678,6 +674,10 @@ public class KeywordSqlClassifierTest {
         assertEquals(SqlClassification.UNKNOWN, classifier.classify("SHOW TRACES"));
     }
 
+    /**
+     * {@code ROW_COUNT()} reports on the statement before it in its own session, so it runs on the
+     * leg that statement ran on; anything else that keeps a statement off the read leg still does.
+     */
     @Test
     public void assertRowCountReadFollowsThePreviousStatement() {
         final SqlClassification previous = SqlClassification.READ_ON_PREVIOUS_LEG;

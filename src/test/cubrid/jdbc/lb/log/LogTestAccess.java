@@ -30,7 +30,10 @@
 package cubrid.jdbc.lb.log;
 
 import cubrid.jdbc.lb.LbTestReflection;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
+import java.util.logging.Logger;
 
 /** Test-side access to the state of {@code cubrid.jdbc.lb.log}. It lives in the test tree. */
 public final class LogTestAccess {
@@ -41,5 +44,23 @@ public final class LogTestAccess {
         synchronized (LbLogDedup.class) {
             ((Map<?, ?>) LbTestReflection.staticField(LbLogDedup.class, "STATE")).clear();
         }
+    }
+
+    /** The keys whose suppression window is held now. */
+    public static Set<Object> dedupKeys() {
+        synchronized (LbLogDedup.class) {
+            return new HashSet<Object>(
+                    ((Map<?, ?>) LbTestReflection.staticField(LbLogDedup.class, "STATE")).keySet());
+        }
+    }
+
+    /** {@code LbLogDedup.warn} with a window of {@code windowMs}, for a test of another package. */
+    public static void warn(
+            final Logger logger,
+            final String ctx,
+            final String key,
+            final String message,
+            final long windowMs) {
+        LbLogDedup.warn(logger, ctx, key, message, windowMs);
     }
 }

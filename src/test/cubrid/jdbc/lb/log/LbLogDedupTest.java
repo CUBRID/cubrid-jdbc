@@ -33,8 +33,10 @@ package cubrid.jdbc.lb.log;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
+import cubrid.jdbc.lb.LbTestReflection;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.logging.Handler;
 import java.util.logging.Level;
@@ -127,7 +129,8 @@ public class LbLogDedupTest {
     public void reachingTheKeyCapWritesWhatWasHeldBack() {
         LbLogDedup.warn(logger, null, KEY, MESSAGE);
         LbLogDedup.warn(logger, null, KEY, MESSAGE);
-        for (int i = 0; i < 300; i++) {
+        final int cap = ((Integer) LbTestReflection.staticField(LbLogDedup.class, "MAX_KEYS"));
+        for (int i = 0; i < cap; i++) {
             LbLogDedup.warn(logger, null, "RO REJECTED|-181|SELECT c" + i, "LB RO REJECTED " + i);
         }
 
@@ -138,6 +141,45 @@ public class LbLogDedupTest {
             }
         }
         assertEquals("summaries of the held-back burst", 1, summaries);
+    }
+
+    /**
+     * r6 m8: a window that is over is reported at the next record of any key, not only at the next
+     * occurrence of its own key, which may never come; the key then leaves the map.
+     */
+    @Test
+    public void aWindowThatIsOverIsReportedAtTheNextRecordOfAnyKey() throws InterruptedException {
+        final long window = 100L;
+        for (int i = 0; i < 10; i++) {
+            LbLogDedup.warn(logger, null, KEY, MESSAGE, window);
+        }
+        Thread.sleep(window * 2L + 50L);
+        LbLogDedup.warn(logger, null, "FAILBACK|RO|b|a", "LB FAILBACK [RO] b -> a", window);
+
+        assertEquals(captured.messages.toString(), 3, captured.messages.size());
+        assertTrue(
+                captured.messages.get(1),
+                captured.messages
+                        .get(1)
+                        .startsWith("LB SUPPRESSED: 9 further occurrence(s) of [" + KEY + "]"));
+        assertEquals("LB FAILBACK [RO] b -> a", captured.messages.get(2));
+        assertEquals(Collections.singleton("FAILBACK|RO|b|a"), LogTestAccess.dedupKeys());
+    }
+
+    /**
+     * r6 m8: the map holds a key only while its window is open, so the cap bounds the keys of one
+     * window, not every key since the JVM started, and each key of a window is collapsed.
+     */
+    @Test
+    public void everyKeyOfOneWindowIsCollapsed() {
+        for (int round = 0; round < 3; round++) {
+            for (int i = 0; i < 300; i++) {
+                LbLogDedup.warn(
+                        logger, null, "RO REJECTED|-181|SELECT c" + i, "LB RO REJECTED " + i);
+            }
+        }
+
+        assertEquals(300, captured.messages.size());
     }
 
     @Test

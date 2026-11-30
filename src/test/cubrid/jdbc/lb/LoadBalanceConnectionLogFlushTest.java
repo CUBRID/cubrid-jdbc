@@ -36,6 +36,7 @@ import static org.junit.Assert.assertTrue;
 import cubrid.jdbc.lb.config.LoadBalanceSettings;
 import cubrid.jdbc.lb.config.LoadBalanceUrlParser;
 import cubrid.jdbc.lb.log.LbLogDedup;
+import cubrid.jdbc.lb.log.LogTestAccess;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
@@ -115,6 +116,34 @@ public class LoadBalanceConnectionLogFlushTest {
         List<String> tallies = suppressed();
         assertEquals(1, tallies.size());
         assertTrue(tallies.get(0), tallies.get(0).startsWith("LB SUPPRESSED: 2 further"));
+    }
+
+    /**
+     * r6 m8: a window that is over is reported when a connection opens or closes, so a burst no
+     * other record follows is not held until the last connection closes.
+     */
+    @Test
+    public void aWindowThatIsOverIsReportedWhenAConnectionOpensOrCloses() throws Exception {
+        LoadBalanceConnection first = open();
+        LoadBalanceConnection second = open();
+        burst("FAILBACK|RO|replica|slave");
+        Thread.sleep(250L);
+        first.close();
+        assertEquals("written at a close", 1, suppressed().size());
+
+        burst("FAILBACK|RO|slave|replica");
+        Thread.sleep(250L);
+        LoadBalanceConnection third = open();
+        assertEquals("written at an open", 2, suppressed().size());
+        second.close();
+        third.close();
+    }
+
+    /** Three occurrences of {@code key} in a 100 ms window. */
+    private static void burst(final String key) {
+        for (int i = 0; i < 3; i++) {
+            LogTestAccess.warn(LB, "conn#" + i, key, "LB FAILBACK [RO]: " + key, 100L);
+        }
     }
 
     /** Other tests leave connections open, which would keep the count above zero. */

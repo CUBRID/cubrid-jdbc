@@ -31,6 +31,7 @@
 package cubrid.jdbc.lb.log;
 
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,22 +50,22 @@ import java.util.logging.Logger;
  *
  * <p>Within a window, the first occurrence of a key is written and the rest are counted. What a
  * window held back is written as that window's own {@code LB SUPPRESSED} record, never dropped and
- * never attached to a later occurrence, which may come hours later: before the next occurrence of
- * the key, when the map reaches its cap, and by {@link #drain()}.
+ * never attached to a later occurrence: at the first record of any key after the window is over,
+ * when an LB connection opens or closes ({@link #flushEnded()}), when the map reaches its cap, and
+ * by {@link #drain()}. The key then leaves the map.
  *
  * <pre>
  * 13:25:39.583|WARN |conn#1|LB FAILOVER [RO] failed=… -&gt; new=… &lt;== REBOUND | SQLState=…
- * 15:02:11.006|WARN |-|LB SUPPRESSED: 99 further occurrence(s) of [FAILOVER|RO|…] in the 10s window that began 5791s ago were collapsed and not written individually | last: …
- * 15:02:11.006|WARN |conn#7|LB FAILOVER [RO] failed=… -&gt; new=… &lt;== REBOUND | SQLState=…
+ * 13:25:52.006|WARN |-|LB SUPPRESSED: 99 further occurrence(s) of [FAILOVER|RO|…] in the 10s window that began 12s ago were collapsed and not written individually | last: …
+ * 13:25:52.006|WARN |conn#7|LB FAILBACK [RO] … -&gt; …
  * </pre>
  *
  * <p>{@link #drain()} runs when the last LB connection closes, and again from a shutdown hook
- * ({@code LbRuntime}). Without it, a burst never followed by another occurrence - the common case
- * once a cluster settles - would report "1" for an event that hit every connection. A timer thread
- * would close the gap sooner, but a JDBC driver should not start one for logging.
+ * ({@code LbRuntime}). A timer thread would write a tally no record follows sooner, but a JDBC
+ * driver should not start one for logging; a pool's connection turnover comes close.
  *
  * <p>Most keys are transitions ({@code role|from|to}), bounded by the topology; {@code RO REJECTED}
- * keys carry a statement shape, so traffic can reach the cap.
+ * keys carry a statement shape, so a window's traffic can reach the cap.
  */
 public final class LbLogDedup {
     /**
@@ -74,14 +75,17 @@ public final class LbLogDedup {
      */
     private static final long DEFAULT_WINDOW_MS = 10000L;
 
-    private static final int MAX_KEYS = 256;
+    private static final int MAX_KEYS = 1024;
 
+    // The keys whose window is open. Guarded by LbLogDedup.class, as earliestEnd is.
     private static final Map<String, Pending> STATE = new LinkedHashMap<String, Pending>();
+    // The earliest end of a window in STATE, so most records find none over in one comparison.
+    private static long earliestEnd;
 
     private LbLogDedup() {}
 
     private static final class Pending {
-        private long windowStartNanos;
+        private final long windowStartNanos;
         private final long windowMs;
         private long suppressed;
         private Logger logger;
@@ -91,6 +95,10 @@ public final class LbLogDedup {
         private Pending(final long windowStartNanos, final long windowMs) {
             this.windowStartNanos = windowStartNanos;
             this.windowMs = windowMs;
+        }
+
+        private long end() {
+            return windowStartNanos + TimeUnit.MILLISECONDS.toNanos(windowMs);
         }
     }
 
@@ -170,7 +178,11 @@ public final class LbLogDedup {
         if (logger == null || !logger.isLoggable(level)) {
             return;
         }
-        for (Line line : admit(logger, level, ctx, key, message, windowMs)) {
+        write(admit(logger, level, ctx, key, message, windowMs));
+    }
+
+    private static void write(final List<Line> lines) {
+        for (Line line : lines) {
             LbLog.at(line.logger, line.level, line.ctx, line.text);
         }
     }
@@ -188,32 +200,53 @@ public final class LbLogDedup {
             final long windowMs) {
         final long now = System.nanoTime(); // a wall clock set back would stretch the window
         final List<Line> lines = new ArrayList<Line>(2);
+        summarizeEnded(now, lines);
         Pending pending = STATE.get(key);
 
-        if (pending == null) {
-            if (STATE.size() >= MAX_KEYS) {
-                summarizeAll(now, lines);
-                STATE.clear();
-            }
-            pending = new Pending(now, windowMs);
-            STATE.put(key, pending);
-        } else if (now - pending.windowStartNanos < TimeUnit.MILLISECONDS.toNanos(windowMs)) {
+        if (pending != null) { // its window is open: one that is over left above
             pending.logger = logger;
             pending.message = message;
             pending.level = level;
             pending.suppressed++;
             return lines;
-        } else {
-            summarize(key, pending, now, lines);
-            pending.windowStartNanos = now;
-            pending.suppressed = 0L;
         }
+        if (STATE.size() >= MAX_KEYS) {
+            summarizeAll(now, lines);
+            STATE.clear();
+        }
+        pending = new Pending(now, windowMs);
+        if (STATE.isEmpty() || pending.end() - earliestEnd < 0) {
+            earliestEnd = pending.end();
+        }
+        STATE.put(key, pending);
 
         pending.logger = logger;
         pending.message = message;
         pending.level = level;
         lines.add(new Line(logger, level, ctx, message));
         return lines;
+    }
+
+    /** Writes what every window that is over held back, and lets its key go. */
+    private static void summarizeEnded(final long now, final List<Line> into) {
+        if (STATE.isEmpty() || now - earliestEnd < 0) {
+            return;
+        }
+        boolean open = false;
+        long next = 0L;
+        for (Iterator<Map.Entry<String, Pending>> it = STATE.entrySet().iterator();
+                it.hasNext(); ) {
+            final Map.Entry<String, Pending> e = it.next();
+            final long end = e.getValue().end();
+            if (now - end >= 0) {
+                summarize(e.getKey(), e.getValue(), now, into);
+                it.remove();
+            } else if (!open || end - next < 0) {
+                next = end;
+                open = true;
+            }
+        }
+        earliestEnd = next;
     }
 
     private static void summarizeAll(final long now, final List<Line> into) {
@@ -246,6 +279,21 @@ public final class LbLogDedup {
     }
 
     /**
+     * Writes what the windows that are over held back, as the next record would. An LB connection
+     * opening or closing calls this, so a burst no record follows waits for the pool's connection
+     * turnover, not for the last connection to close.
+     */
+    public static void flushEnded() {
+        final List<Line> flush = new ArrayList<Line>();
+
+        synchronized (LbLogDedup.class) {
+            summarizeEnded(System.nanoTime(), flush);
+        }
+
+        write(flush);
+    }
+
+    /**
      * Writes a summary for every key still holding a suppressed tally, then clears the state, so a
      * burst that never recurred is still reported.
      */
@@ -257,8 +305,6 @@ public final class LbLogDedup {
             STATE.clear();
         }
 
-        for (Line line : flush) {
-            LbLog.at(line.logger, line.level, line.ctx, line.text);
-        }
+        write(flush);
     }
 }

@@ -54,10 +54,12 @@ final class LbRuntime {
     static void connectionOpened() {
         LIVE.incrementAndGet();
         installHook();
+        LbLogDedup.flushEnded();
     }
 
     static void connectionClosed() {
         if (LIVE.decrementAndGet() > 0) {
+            LbLogDedup.flushEnded(); // the windows that are over; the last close writes them all
             return;
         }
         flush();

@@ -576,6 +576,54 @@ public class LbKitTest {
         return t;
     }
 
+    /**
+     * r7 M2: a master-read session's read leg sits on a slave's read broker while the write leg is
+     * back home. When that broker fails, the read leg climbs to its home, the write endpoint, and
+     * shares the write connection there, as core's one connection keeps its session: it does not
+     * open a second connection on that endpoint, which would take the write connection's place.
+     */
+    @Test
+    public void aReadLegClimbingHomeToTheWriteEndpointKeepsTheWriteSession() throws Exception {
+        final Connection conn =
+                kit.open(
+                        "readWeight=master:1",
+                        "writeFailbackProbeIntervalMs",
+                        Integer.valueOf(0),
+                        "readFailbackProbeIntervalMs",
+                        Integer.valueOf(600000));
+        final Statement st = conn.createStatement();
+        st.executeQuery("SELECT a FROM t").close();
+        kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
+        st.executeQuery("SELECT a FROM t").close(); // the read leg moves to node 2's read broker
+        kit.brokerBack(kit.rw(1));
+        st.executeUpdate("UPDATE t SET a = 1"); // the write leg fails back home
+        st.execute("SET @z = 9");
+        kit.server.fault(kit.ro(2), KitServer.Fault.REFUSE);
+
+        st.executeQuery("SELECT b FROM t").close(); // the read leg climbs home
+        st.executeQuery("SELECT @z").close();
+
+        final int session = physicalThatRan("SET @z = 9");
+        assertEquals("one session for SET and SELECT", session, physicalThatRan("SELECT @z"));
+        for (KitServer.Request r : kit.server.requests()) {
+            assertTrue(
+                    "the write connection was closed: " + r,
+                    !(r.physical == session && r.what.equals("CLOSE")));
+        }
+        assertEquals(Collections.emptyList(), kit.legLeaks());
+    }
+
+    private int physicalThatRan(final String sql) {
+        int found = -1;
+        for (KitServer.Request r : kit.server.requests()) {
+            if (r.code == 0 && r.what.endsWith(" " + sql)) {
+                found = r.physical;
+            }
+        }
+        assertTrue("ran: " + sql, found >= 0);
+        return found;
+    }
+
     private int preparesOn(final String endpoint, final String sql) {
         int n = 0;
         for (KitServer.Request r : kit.server.requests()) {

@@ -326,6 +326,11 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
                         openFirstReachable(roOrder, "RO", Collections.<String>emptySet(), 0);
                 roConn = roBind.connection;
                 boundRo = roBind.endpoint;
+                if (boundRo.getId().equals(boundRw.getId()) && roConn != rwConn) {
+                    // The write leg was just bound there: one connection per endpoint (r7 M2).
+                    closeQuietly(roConn);
+                    roConn = rwConn;
+                }
             } catch (SQLException roFailure) {
                 lastRoFailure = roFailure;
             }
@@ -597,7 +602,9 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
                             + masterRw.getId()
                             + ", both legs rejoin one connection on failback)");
         } catch (RuntimeException e) {
-            closeQuietly(roBind.connection);
+            if (!isWriteEndpoint(roBind.endpoint)) { // the write connection, shared: not ours
+                closeQuietly(roBind.connection);
+            }
             throw e;
         }
     }
@@ -762,6 +769,18 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
                     continue;
                 }
 
+                // A read leg reaching the write endpoint shares the write connection: a second one
+                // there would take its place and close it, session and all (r7 M2).
+                if ("RO".equals(groupLabel) && isWriteEndpoint(ep)) {
+                    final Connection write = openWriteConnection();
+                    if (write == null || unreachFilter.isUnreachable(ep)) {
+                        continue;
+                    }
+                    dialed.add(ep.getId());
+                    attempts++;
+                    return new BindResult(ep, write);
+                }
+
                 if (!heldPass
                         && unreachFilter.isUnreachable(ep)
                         && !backoff.tryClaimProbe(ep.getId(), System.nanoTime())) {
@@ -802,6 +821,20 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
         }
 
         throw LbExceptions.brokerGroupExhausted(groupLabel, tried.toString(), firstFailure);
+    }
+
+    private boolean isWriteEndpoint(final Endpoint ep) {
+        return sessRwEp != null && sessRwEp.getId().equals(ep.getId());
+    }
+
+    /** The write leg's connection, or {@code null} when it is closed or not there. */
+    private Connection openWriteConnection() {
+        final Connection rw = sessRwEp == null ? null : connsByEpId.get(sessRwEp.getId());
+        try {
+            return rw != null && !rw.isClosed() ? rw : null;
+        } catch (SQLException unreadable) {
+            return null;
+        }
     }
 
     /**

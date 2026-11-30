@@ -168,29 +168,33 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
     }
 
     public void prepareEagerly() throws SQLException {
-        prepareEagerly(false);
-    }
-
-    private void prepareEagerly(final boolean forBindCheck) throws SQLException {
         RouteTarget target = resolveRouteTarget();
         if (RouteTarget.TO_READ_ONLY == target) {
-            prepareTolerantOfUnreachable(true, forBindCheck);
+            prepareTolerantOfUnreachable(true);
 
             return;
         }
 
         // RW/UNKNOWN path: prepare on RW only to avoid replica schema lag failures.
-        prepareTolerantOfUnreachable(false, forBindCheck);
+        prepareTolerantOfUnreachable(false);
     }
 
     /**
      * The physical statement a setter or {@code addBatch()} is checked on. One closed under this
-     * statement, as replacing its leg does, is prepared again here, once. A failure of that prepare
-     * is the execution's to report: the check waits for it, as after a deferred prepare.
+     * statement, as replacing its leg does, is prepared again here, once, on a leg already open
+     * ({@link PhysicalPsProvider#prepareForBindCheck}): a setter changes no leg and waits for no
+     * node. A failure of that prepare is the execution's to report: the check waits for it, as
+     * after a deferred prepare.
      */
     private PreparedStatement bindCheckStatement() throws SQLException {
         if (phyPsProvider.takeClosedBindCheck()) {
-            prepareEagerly(true);
+            try {
+                phyPsProvider.prepareForBindCheck(
+                        RouteTarget.TO_READ_ONLY == resolveRouteTarget(), sql);
+                rememberPrepared(phyPsProvider.preparedForBindCheck());
+            } catch (SQLException deferred) {
+                // prepared again by the execution, through the failover path
+            }
         }
         return phyPsProvider.preparedForBindCheck();
     }
@@ -206,8 +210,7 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
      * it created). The work in that transaction is lost, and the execution would otherwise run on
      * another node and say nothing.
      */
-    private void prepareTolerantOfUnreachable(final boolean onReadLeg, final boolean forBindCheck)
-            throws SQLException {
+    private void prepareTolerantOfUnreachable(final boolean onReadLeg) throws SQLException {
         ownerConn.settleReadLegRollback(false);
         final boolean writeTxOpen = !onReadLeg && ownerConn.isRwTxReportedOpen();
         try {
@@ -225,7 +228,7 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
                             ownerConn);
             // The read node stopped answering and its leg is closed: move it as a failed read
             // would and prepare there, so the execution does not dial the stopped node again.
-            if (failure == LegFailure.READ_LEG_LOST && !forBindCheck) {
+            if (failure == LegFailure.READ_LEG_LOST) {
                 ownerConn.settleReadLegRollback(false);
                 try {
                     ownerConn.recoverReadLeg(ex);
@@ -237,9 +240,8 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
                 return;
             }
             // A statement failure is core's to report, as its prepareStatement does; a broker
-            // failure waits for the execution's failover. A setter reports none of them.
-            final boolean reported =
-                    !forBindCheck && (writeTxOpen || failure == LegFailure.STATEMENT);
+            // failure waits for the execution's failover.
+            final boolean reported = writeTxOpen || failure == LegFailure.STATEMENT;
             ownerConn.settleReadLegRollback(reported);
             if (reported) {
                 throw ex;
@@ -1326,6 +1328,24 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
          */
         default boolean takeClosedBindCheck() throws SQLException {
             return false;
+        }
+
+        /**
+         * The prepare a setter or {@code addBatch()} checks on once its statement was closed under
+         * it. Core's setter reaches no server, so this prepares on a leg already open, failing no
+         * leg back and reopening none; with none open the check waits for the execution.
+         *
+         * @param onReadLeg whether the statement runs on the read leg
+         * @param rawSql the statement text to prepare
+         * @throws SQLException if the prepare fails
+         */
+        default void prepareForBindCheck(final boolean onReadLeg, final String rawSql)
+                throws SQLException {
+            if (onReadLeg) {
+                prepareOnBoundReadEndpoint(rawSql);
+            } else {
+                prepareOnWriteEndpoint(rawSql);
+            }
         }
 
         void closePrepStmts() throws SQLException;

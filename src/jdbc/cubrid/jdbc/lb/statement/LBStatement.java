@@ -941,8 +941,18 @@ public class LBStatement extends CUBRIDStatement {
         return requireCubrid(statement, "executeInsert").executeInsert(sql);
     }
 
-    /** Not an execution: as in core, this statement's results and counts stay as they were. */
+    /**
+     * Not an execution: as in core, this statement's results and counts stay as they were. Under
+     * the connection's lock, as core's plan request waits for the request running on its
+     * connection: it routes, and settles the read leg's rollback, as an execution does.
+     */
     public String getQueryplan(final String sql) throws SQLException {
+        synchronized (lbConnection) {
+            return getQueryplanLocked(sql);
+        }
+    }
+
+    private String getQueryplanLocked(final String sql) throws SQLException {
         checkClosed();
 
         Statement statement = legStmt(sql, routeFor(sql).getTarget());
@@ -960,6 +970,12 @@ public class LBStatement extends CUBRIDStatement {
     }
 
     public String getQueryplan() throws SQLException {
+        synchronized (lbConnection) {
+            return getQueryplanLocked();
+        }
+    }
+
+    private String getQueryplanLocked() throws SQLException {
         checkClosed();
         if (!isOpen(lastExecStmt)) {
             // Core's answer with no server statement: none ran, or the leg it ran on is gone.

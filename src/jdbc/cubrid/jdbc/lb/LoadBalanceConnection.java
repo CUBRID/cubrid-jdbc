@@ -810,7 +810,26 @@ public class LoadBalanceConnection extends CUBRIDConnection {
                 // endpoint and execute re-prepares on the new one - the same SQL prepared on two
                 // brokers. Probing first (a throttled no-op when not displaced) keeps it to one.
                 failback.beforeReadPrepare();
+                prepareOnReadEndpoint(rawSql);
+            }
 
+            /**
+             * Outside the connection's lock, from a setter: no failback, and no read leg reopened.
+             * A gone one leaves the check to the execution.
+             */
+            @Override
+            public void prepareForBindCheck(final boolean onReadLeg, final String rawSql)
+                    throws SQLException {
+                if (!onReadLeg) {
+                    prepareOnWriteEndpoint(rawSql);
+                } else if (sessionInitialized
+                        && binding().getReadEndpoint() != null
+                        && !isOwnReadLegClosed()) {
+                    prepareOnReadEndpoint(rawSql);
+                }
+            }
+
+            private void prepareOnReadEndpoint(final String rawSql) throws SQLException {
                 // READ: prepare only the bound read endpoint. There is no eager RW leg;
                 // WRITE/UNKNOWN still prepare RW via prepareOnWriteEndpoint. A master-role or
                 // RW-only session's read endpoint is the RW endpoint, and a roOnRw session's maps

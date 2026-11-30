@@ -32,6 +32,7 @@ package cubrid.jdbc.lb;
 
 import cubrid.jdbc.driver.CUBRIDException;
 import cubrid.jdbc.driver.CUBRIDJDBCErrorCode;
+import cubrid.jdbc.jci.UErrorCode;
 import java.io.IOException;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
@@ -159,6 +160,23 @@ public final class LbExceptions {
 
     public static CUBRIDException topologyInvalid(final String detail) {
         return withDetail(LbJDBCErrorCode.lb_topology_invalid, detail, null);
+    }
+
+    /**
+     * Core's error for a broker it cannot reach, for a read leg LB leaves undialed: its node is
+     * listed unreachable and another session holds the probe.
+     *
+     * @param endpointId the node's endpoint
+     * @return the failure, which moves the read leg as a failed dial does
+     */
+    public static CUBRIDException readLegUnreachable(final String endpointId) {
+        return new LbException(
+                UErrorCode.codeToMessage(UErrorCode.ER_CONNECTION)
+                        + " endpoint="
+                        + endpointId
+                        + " is listed unreachable until its probe",
+                UErrorCode.ER_CONNECTION,
+                null);
     }
 
     public static CUBRIDException physicalNotBound(final String endpointId) {

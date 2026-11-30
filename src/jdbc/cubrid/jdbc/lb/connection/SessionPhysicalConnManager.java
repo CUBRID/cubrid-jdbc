@@ -788,7 +788,7 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
                             && !UnreachableEndpoints.shouldMarkUnreachable(ex)) {
                         throw ex;
                     }
-                    noteDialFailure(ep, ex, groupLabel);
+                    noteDialFailure(ep, ex, groupLabel, "trying next candidate");
                     if (firstFailure == null) {
                         firstFailure = ex;
                     }
@@ -808,8 +808,11 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
      * Records a failed dial, the ladder's and a read leg's reopen alike. A broker that cannot be
      * reached joins the unreachable list and starts its probe window, so no session dials it again
      * before the probe; one that refused the session is up, and is only logged.
+     *
+     * @param next what the caller does next, for the record
      */
-    private void noteDialFailure(final Endpoint ep, final SQLException ex, final String groupLabel)
+    private void noteDialFailure(
+            final Endpoint ep, final SQLException ex, final String groupLabel, final String next)
             throws SQLException {
         if (!UnreachableEndpoints.shouldMarkUnreachable(ex)) {
             // Per endpoint and code: every new session dials it again.
@@ -821,8 +824,9 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
                             + groupLabel
                             + "] endpoint="
                             + ep.getId()
-                            + " is up but refused the session -> trying next"
-                            + " candidate | cause: "
+                            + " is up but refused the session -> "
+                            + next
+                            + " | cause: "
                             + causeOf(ex));
             return;
         }
@@ -841,7 +845,9 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
                         + groupLabel
                         + "] endpoint="
                         + ep.getId()
-                        + " -> trying next candidate | cause: "
+                        + " -> "
+                        + next
+                        + " | cause: "
                         + causeOf(ex));
     }
 
@@ -1339,15 +1345,26 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
         }
 
         if (isSessionLeg(endpoint)) {
+            final boolean readLeg = !endpoint.equals(sessRwEp);
+            // As the ladder and core's reconnect skip a host listed unreachable: only the session
+            // that claims its probe dials it, and the others move their read leg at once.
+            if (readLeg
+                    && unreachFilter.isUnreachable(endpoint)
+                    && !backoff.tryClaimProbe(endpoint.getId(), System.nanoTime())) {
+                throw LbExceptions.readLegUnreachable(endpoint.getId());
+            }
             try {
                 physical = openConnection(endpoint);
             } catch (SQLException dialFailed) {
                 // A read leg that cannot be reopened is lost, and the caller moves it. Recorded as
                 // the ladder records a dial, so no session dials the node again before its probe.
-                if (!endpoint.equals(sessRwEp)) {
-                    noteDialFailure(endpoint, dialFailed, "RO");
+                if (readLeg) {
+                    noteDialFailure(endpoint, dialFailed, "RO", "the read leg moves");
                 }
                 throw dialFailed;
+            }
+            if (readLeg) {
+                unreachFilter.markReachable(endpoint);
             }
             connsByEpId.put(endpoint.getId(), physical);
             publishRwSocket(); // when it was the write leg that was opened

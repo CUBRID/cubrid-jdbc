@@ -200,6 +200,52 @@ public class LbKitTest {
     }
 
     /**
+     * r6 m3: after another statement's failover and failback replaced the leg a CALL ran on, its
+     * results answer as core's do after core reconnects (measured on the sandbox): the count the
+     * statement holds, no result set, an empty keys result, no more results. Its plan fails, as
+     * core's does there.
+     */
+    @Test
+    public void aCallsResultsAfterItsLegWasReplacedAnswerAsCoresAfterItsReconnect()
+            throws Exception {
+        final Connection conn =
+                kit.open("readWeight=slave:1", "writeFailbackProbeIntervalMs", Integer.valueOf(0));
+        final Statement st = conn.createStatement();
+        kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
+        try {
+            st.executeUpdate("UPDATE t SET a = 1");
+            fail("the write broker went away under the write");
+        } catch (SQLException lost) {
+            // a write sent is not run again
+        }
+        st.executeUpdate("UPDATE t SET a = 1");
+        conn.setAutoCommit(false);
+        final CallableStatement cs = conn.prepareCall("CALL q(?)");
+        cs.setInt(1, 1);
+        cs.execute();
+        final int count = cs.getUpdateCount();
+        conn.commit();
+        kit.brokerBack(kit.rw(1));
+        st.executeUpdate("UPDATE t SET a = 2");
+        conn.commit(); // fails the write leg back
+        st.executeUpdate("UPDATE t SET a = 3");
+        assertEquals("the write leg is back", 1, kit.runs(kit.rw(1), "UPDATE t SET a = 3"));
+
+        assertEquals(count, cs.getUpdateCount());
+        assertEquals(null, cs.getResultSet());
+        final ResultSet keys = cs.getGeneratedKeys();
+        assertTrue("an empty keys result", keys != null && !keys.next());
+        assertEquals(false, cs.getMoreResults());
+        assertEquals(-1, cs.getUpdateCount());
+        try {
+            ((cubrid.jdbc.driver.CUBRIDStatement) cs).getQueryplan();
+            fail("core's plan request fails after its reconnect");
+        } catch (SQLException closed) {
+            // core: -21017; LB: the closed statement's own error
+        }
+    }
+
+    /**
      * r5 M2: a read leg closed by a fetch timeout is reopened on the next read. When its node stays
      * silent the reopen fails, the node is listed unreachable and the read moves as a failed read
      * does; core reads on the master and never sees the slave. Later reads do not dial the node.

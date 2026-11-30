@@ -145,6 +145,9 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
     private boolean inStep = true;
     // Whether the physical statement has run: in autocommit a CALL leaves its transaction open.
     private boolean ran;
+    // The CALL's update count as its physical statement last held it, for once that statement's
+    // leg is gone: core keeps the count on the statement across its reconnect.
+    private int callUpdateCount = -1;
 
     /** Whether the last run took SQL, which statementDelegate ran and answers for. */
     private boolean lastRanSql;
@@ -289,6 +292,7 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
                         false,
                         execution);
         ran = true;
+        callUpdateCount = call.getUpdateCount();
 
         return result;
     }
@@ -338,16 +342,27 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
                 });
     }
 
+    /** With the CALL's leg gone, none: core's cursor goes with its reconnect too. */
     @Override
     public ResultSet getResultSet() throws SQLException {
-        return LBStatement.stampProducer(
-                lastRanSql ? statementDelegate.getResultSet() : call.getResultSet(), this);
+        if (lastRanSql) {
+            return LBStatement.stampProducer(statementDelegate.getResultSet(), this);
+        }
+        final CallableStatement attached = attached();
+        return attached == null ? null : LBStatement.stampProducer(attached.getResultSet(), this);
     }
 
+    /**
+     * Core's keys result names no statement, so neither does this one. With the CALL's leg gone,
+     * core's own empty result, as core answers after its reconnect.
+     */
     @Override
-    /** Core's keys result names no statement, so neither does this one. */
     public ResultSet getGeneratedKeys() throws SQLException {
-        return lastRanSql ? statementDelegate.getGeneratedKeys() : call.getGeneratedKeys();
+        if (lastRanSql) {
+            return statementDelegate.getGeneratedKeys();
+        }
+        final CallableStatement attached = attached();
+        return attached == null ? super.getGeneratedKeys() : attached.getGeneratedKeys();
     }
 
     /**
@@ -1635,15 +1650,31 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
         }
     }
 
+    /** With the CALL's leg gone, the count the statement held, as core's after its reconnect. */
     @Override
     public int getUpdateCount() throws SQLException {
-        return lastRanSql ? statementDelegate.getUpdateCount() : call.getUpdateCount();
+        if (lastRanSql) {
+            return statementDelegate.getUpdateCount();
+        }
+        final CallableStatement attached = attached();
+        return attached == null ? callUpdateCount : attached.getUpdateCount();
     }
 
+    /** With the CALL's leg gone, no more results, as core's after its reconnect. */
     @Override
     public boolean getMoreResults() throws SQLException {
         synchronized (lbConnection) {
-            return lastRanSql ? statementDelegate.getMoreResults() : call.getMoreResults();
+            if (lastRanSql) {
+                return statementDelegate.getMoreResults();
+            }
+            final CallableStatement attached = attached();
+            if (attached == null) {
+                callUpdateCount = -1;
+                return false;
+            }
+            final boolean more = attached.getMoreResults();
+            callUpdateCount = attached.getUpdateCount();
+            return more;
         }
     }
 

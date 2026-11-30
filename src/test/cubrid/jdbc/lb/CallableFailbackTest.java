@@ -215,7 +215,7 @@ public final class CallableFailbackTest {
         assertEquals(NODE2, prepared.get(0).node);
         assertEquals(NODE1, prepared.get(1).node);
         assertEquals(
-                calls(Arrays.asList("setInt(1, 4)", "registerOutParameter(2, 4)"), 7, "execute()"),
+                run(Arrays.asList("setInt(1, 4)", "registerOutParameter(2, 4)"), 7),
                 prepared.get(1).asked);
         assertFalse(cs.isClosed());
     }
@@ -261,7 +261,7 @@ public final class CallableFailbackTest {
 
         assertEquals(NODE2, prepared.get(1).node);
         assertEquals(
-                calls(Arrays.asList("setInt(1, 4)", "registerOutParameter(2, 4)"), 0, "execute()"),
+                run(Arrays.asList("setInt(1, 4)", "registerOutParameter(2, 4)"), 0),
                 prepared.get(1).asked);
     }
 
@@ -285,6 +285,10 @@ public final class CallableFailbackTest {
         cs.clearParameters();
         cs.setInt(1, 9);
         cs.registerOutParameter(2, Types.INTEGER);
+        assertEquals(-1, cs.getUpdateCount()); // r6 m3: answered as core's after its reconnect
+        assertNull(cs.getResultSet());
+        assertFalse(cs.getGeneratedKeys().next());
+        assertFalse(cs.getMoreResults());
 
         assertEquals(1, prepared.size());
         assertEquals(askedOfTheDeadOne, prepared.get(0).asked.size());
@@ -292,7 +296,7 @@ public final class CallableFailbackTest {
         cs.execute();
 
         assertEquals(
-                calls(Arrays.asList("setInt(1, 9)", "registerOutParameter(2, 4)"), 0, "execute()"),
+                run(Arrays.asList("setInt(1, 9)", "registerOutParameter(2, 4)"), 0),
                 prepared.get(1).asked);
     }
 
@@ -527,6 +531,13 @@ public final class CallableFailbackTest {
      * statement attribute as {@code LBStatement.applyStmtProps} gives them (the defaults included,
      * as a PreparedStatement's physical statement gets them at each run), then {@code next}.
      */
+    /** A run's calls, then the count LB keeps for when the leg goes (r6 m3). */
+    private static List<String> run(final List<String> parameters, final int queryTimeout) {
+        final List<String> out = calls(parameters, queryTimeout, "execute()");
+        out.add("getUpdateCount()");
+        return out;
+    }
+
     private static List<String> calls(
             final List<String> parameters, final int queryTimeout, final String next) {
         final List<String> out = new ArrayList<String>(parameters);

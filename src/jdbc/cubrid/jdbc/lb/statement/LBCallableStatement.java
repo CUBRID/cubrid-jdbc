@@ -595,141 +595,141 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
 
     @Override
     public void setNull(final String pName, final int sqlType) throws SQLException {
-        call.setNull(pName, sqlType);
+        parameterBinder.recordSetNull(resolvable(pName), sqlType);
     }
 
     @Override
     public void setBoolean(final String pName, final boolean x) throws SQLException {
-        call.setBoolean(pName, x);
+        parameterBinder.recordSetBoolean(resolvable(pName), x);
     }
 
     @Override
     public void setByte(final String pName, final byte x) throws SQLException {
-        call.setByte(pName, x);
+        parameterBinder.recordSetByte(resolvable(pName), x);
     }
 
     @Override
     public void setShort(final String pName, final short x) throws SQLException {
-        call.setShort(pName, x);
+        parameterBinder.recordSetShort(resolvable(pName), x);
     }
 
     @Override
     public void setInt(final String pName, final int x) throws SQLException {
-        call.setInt(pName, x);
+        parameterBinder.recordSetInt(resolvable(pName), x);
     }
 
     @Override
     public void setLong(final String pName, final long x) throws SQLException {
-        call.setLong(pName, x);
+        parameterBinder.recordSetLong(resolvable(pName), x);
     }
 
     @Override
     public void setFloat(final String pName, final float x) throws SQLException {
-        call.setFloat(pName, x);
+        parameterBinder.recordSetFloat(resolvable(pName), x);
     }
 
     @Override
     public void setDouble(final String pName, final double x) throws SQLException {
-        call.setDouble(pName, x);
+        parameterBinder.recordSetDouble(resolvable(pName), x);
     }
 
     @Override
     public void setBigDecimal(final String pName, final BigDecimal x) throws SQLException {
-        call.setBigDecimal(pName, x);
+        parameterBinder.recordSetBigDecimal(resolvable(pName), x);
     }
 
     @Override
     public void setString(final String pName, final String x) throws SQLException {
-        call.setString(pName, x);
+        parameterBinder.recordSetString(resolvable(pName), x);
     }
 
     @Override
     public void setBytes(final String pName, final byte[] x) throws SQLException {
-        call.setBytes(pName, x);
+        parameterBinder.recordSetBytes(resolvable(pName), x);
     }
 
     @Override
     public void setDate(final String pName, final Date x) throws SQLException {
-        call.setDate(pName, x);
+        parameterBinder.recordSetDate(resolvable(pName), x);
     }
 
     @Override
     public void setTime(final String pName, final Time x) throws SQLException {
-        call.setTime(pName, x);
+        parameterBinder.recordSetTime(resolvable(pName), x);
     }
 
     @Override
     public void setTimestamp(final String pName, final Timestamp x) throws SQLException {
-        call.setTimestamp(pName, x);
+        parameterBinder.recordSetTimestamp(resolvable(pName), x);
     }
 
     @Override
     public void setTimestamptz(final String pName, final CUBRIDTimestamptz x) throws SQLException {
-        vendor().setTimestamptz(pName, x);
+        parameterBinder.recordSetTimestamptz(resolvable(pName), x);
     }
 
     @Override
     public void setAsciiStream(final String pName, final InputStream x, final int length)
             throws SQLException {
-        call.setAsciiStream(pName, x, length);
+        parameterBinder.recordSetAsciiStream(resolvable(pName), x, length);
     }
 
     @Override
     public void setBinaryStream(final String pName, final InputStream x, final int length)
             throws SQLException {
-        call.setBinaryStream(pName, x, length);
+        parameterBinder.recordSetBinaryStream(resolvable(pName), x, length);
     }
 
     @Override
     public void setObject(
             final String pName, final Object x, final int targetSqlType, final int scale)
             throws SQLException {
-        call.setObject(pName, x, targetSqlType, scale);
+        parameterBinder.recordSetObject(resolvable(pName), x, targetSqlType, scale);
     }
 
     @Override
     public void setObject(final String pName, final Object x, final int targetSqlType)
             throws SQLException {
-        call.setObject(pName, x, targetSqlType);
+        parameterBinder.recordSetObject(resolvable(pName), x, targetSqlType);
     }
 
     @Override
     public void setObject(final String pName, final Object x) throws SQLException {
-        call.setObject(pName, x);
+        parameterBinder.recordSetObject(resolvable(pName), x);
     }
 
     @Override
     public void setCharacterStream(final String pName, final Reader reader, final int length)
             throws SQLException {
-        call.setCharacterStream(pName, reader, length);
+        parameterBinder.recordSetCharacterStream(resolvable(pName), reader, length);
     }
 
     @Override
     public void setDate(final String pName, final Date x, final Calendar cal) throws SQLException {
-        call.setDate(pName, x, cal);
+        parameterBinder.recordSetDate(resolvable(pName), x, cal);
     }
 
     @Override
     public void setTime(final String pName, final Time x, final Calendar cal) throws SQLException {
-        call.setTime(pName, x, cal);
+        parameterBinder.recordSetTime(resolvable(pName), x, cal);
     }
 
     @Override
     public void setTimestamp(final String pName, final Timestamp x, final Calendar cal)
             throws SQLException {
-        call.setTimestamp(pName, x, cal);
+        parameterBinder.recordSetTimestamp(resolvable(pName), x, cal);
     }
 
     @Override
     public void setTimestamptz(final String pName, final CUBRIDTimestamptz x, final Calendar cal)
             throws SQLException {
-        vendor().setTimestamptz(pName, x, cal);
+        parameterBinder.recordSetTimestamptz(resolvable(pName), x, cal);
     }
 
     @Override
     public void setNull(final String pName, final int sqlType, final String typeName)
             throws SQLException {
-        call.setNull(pName, sqlType, typeName);
+        parameterBinder.recordSetNull(resolvable(pName), sqlType, typeName);
     }
 
     @Override
@@ -872,19 +872,19 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
 
     @Override
     public void registerOutParameter(final String pName, final int sqlType) throws SQLException {
-        call.registerOutParameter(pName, sqlType);
+        parameterBinder.recordRegisterOutParameter(resolvable(pName), sqlType);
     }
 
     @Override
     public void registerOutParameter(final String pName, final int sqlType, final int scale)
             throws SQLException {
-        call.registerOutParameter(pName, sqlType, scale);
+        parameterBinder.recordRegisterOutParameter(resolvable(pName), sqlType, scale);
     }
 
     @Override
     public void registerOutParameter(final String pName, final int sqlType, final String typeName)
             throws SQLException {
-        call.registerOutParameter(pName, sqlType, typeName);
+        parameterBinder.recordRegisterOutParameter(resolvable(pName), sqlType, typeName);
     }
 
     @Override
@@ -983,20 +983,20 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
 
     @Override
     public void setBlob(final String parameterName, final Blob x) throws SQLException {
-        call.setBlob(parameterName, x);
+        parameterBinder.recordSetBlob(resolvable(parameterName), x);
     }
 
     @Override
     public void setBlob(final String parameterName, final InputStream inputStream)
             throws SQLException {
-        call.setBlob(parameterName, inputStream);
+        parameterBinder.recordSetBlob(resolvable(parameterName), inputStream, null);
     }
 
     @Override
     public void setBlob(
             final String parameterName, final InputStream inputStream, final long length)
             throws SQLException {
-        call.setBlob(parameterName, inputStream, length);
+        parameterBinder.recordSetBlob(resolvable(parameterName), inputStream, Long.valueOf(length));
     }
 
     @Override
@@ -1014,18 +1014,18 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
 
     @Override
     public void setClob(final String parameterName, final Clob x) throws SQLException {
-        call.setClob(parameterName, x);
+        parameterBinder.recordSetClob(resolvable(parameterName), x);
     }
 
     @Override
     public void setClob(final String parameterName, final Reader reader) throws SQLException {
-        call.setClob(parameterName, reader);
+        parameterBinder.recordSetClob(resolvable(parameterName), reader, null);
     }
 
     @Override
     public void setClob(final String parameterName, final Reader reader, final long length)
             throws SQLException {
-        call.setClob(parameterName, reader, length);
+        parameterBinder.recordSetClob(resolvable(parameterName), reader, Long.valueOf(length));
     }
 
     @Override
@@ -1109,6 +1109,51 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
             final int parameterIndex, final SQLType sqlType, final String typeName)
             throws SQLException {
         super.registerOutParameter(parameterIndex, sqlType, typeName);
+    }
+
+    // Core resolves the SQLType of these forms, then sets by name as the int forms above do.
+    @Override
+    public void setObject(final String pName, final Object x, final SQLType targetSqlType)
+            throws SQLException {
+        setObject(pName, x, checkSqlType(targetSqlType));
+    }
+
+    @Override
+    public void setObject(
+            final String pName,
+            final Object x,
+            final SQLType targetSqlType,
+            final int scaleOrLength)
+            throws SQLException {
+        setObject(pName, x, checkSqlType(targetSqlType), scaleOrLength);
+    }
+
+    @Override
+    public void registerOutParameter(final String pName, final SQLType sqlType)
+            throws SQLException {
+        registerOutParameter(pName, checkSqlType(sqlType));
+    }
+
+    @Override
+    public void registerOutParameter(final String pName, final SQLType sqlType, final int scale)
+            throws SQLException {
+        registerOutParameter(pName, checkSqlType(sqlType), scale);
+    }
+
+    @Override
+    public void registerOutParameter(
+            final String pName, final SQLType sqlType, final String typeName) throws SQLException {
+        registerOutParameter(pName, checkSqlType(sqlType), typeName);
+    }
+
+    /**
+     * {@code pName}, for a value set by name. Core asks the server for the names when such a setter
+     * runs, so a statement whose leg is gone is prepared again here, and the physical statement
+     * checks the name before the value is kept.
+     */
+    private String resolvable(final String pName) throws SQLException {
+        prepared();
+        return pName;
     }
 
     /* ===== java.sql.PreparedStatement ===== */

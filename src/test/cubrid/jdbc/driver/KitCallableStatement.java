@@ -32,8 +32,12 @@
 package cubrid.jdbc.driver;
 
 import cubrid.jdbc.jci.KitUConnection;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Time;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -42,11 +46,15 @@ import java.util.TreeMap;
  * answers by itself: identity ({@code getConnection} after {@code setReportedConnection}), closing,
  * holdability (never held over commit) and the refusal of batches. Running the CALL, SQL given to
  * it, binding, OUT values and results go to the kit.
+ *
+ * <p>A kit routine names its parameters p1, p2, … in order. A named form asks the server for them
+ * once ({@code NAMES}) and uses the index form, as core's findParameter does.
  */
 public class KitCallableStatement extends CUBRIDCallableStatement {
     private final KitExec exec;
     private final String sql;
     private final Map<Integer, Object> binds = new TreeMap<Integer, Object>();
+    private int parameterCount = -1;
 
     KitCallableStatement(final KitConnection c, final String sql) throws SQLException {
         super(c);
@@ -117,6 +125,82 @@ public class KitCallableStatement extends CUBRIDCallableStatement {
     @Override
     public void setNull(final int index, final int sqlType) throws SQLException {
         bind(index, null);
+    }
+
+    @Override
+    public void setObject(final int index, final Object x, final int targetSqlType)
+            throws SQLException {
+        bind(index, x);
+    }
+
+    @Override
+    public void setTime(final int index, final Time x) throws SQLException {
+        bind(index, x);
+    }
+
+    /** Core makes a LOB of what it reads from the stream; the kit binds what it read. */
+    @Override
+    public void setBlob(final int index, final InputStream in) throws SQLException {
+        getMaxRows();
+        final ByteArrayOutputStream read = new ByteArrayOutputStream();
+        final byte[] buf = new byte[4];
+        try {
+            for (int n = in.read(buf); n > 0; n = in.read(buf)) {
+                read.write(buf, 0, n);
+            }
+        } catch (IOException e) {
+            throw new SQLException(e);
+        }
+        bind(index, "blob:" + new String(read.toByteArray()));
+    }
+
+    /** Core's findParameter: the names come from the server once, then match without case. */
+    private int position(final String name) throws SQLException {
+        getMaxRows(); // core's closed check
+        if (parameterCount < 0) {
+            final int code = exec.conn.kitU().send("NAMES");
+            if (code != 0) {
+                throw new CUBRIDException(KitUConnection.error(code));
+            }
+            parameterCount = sql.length() - sql.replace("?", "").length();
+        }
+        for (int i = 1; i <= parameterCount; i++) {
+            if (("p" + i).equalsIgnoreCase(name)) {
+                return i;
+            }
+        }
+        throw new CUBRIDException(CUBRIDJDBCErrorCode.invalid_parameter_name, name, null);
+    }
+
+    @Override
+    public void setInt(final String name, final int x) throws SQLException {
+        setInt(position(name), x);
+    }
+
+    @Override
+    public void setTime(final String name, final Time x) throws SQLException {
+        setTime(position(name), x);
+    }
+
+    @Override
+    public void setObject(final String name, final Object x, final int targetSqlType)
+            throws SQLException {
+        setObject(position(name), x, targetSqlType);
+    }
+
+    @Override
+    public void setBlob(final String name, final InputStream in) throws SQLException {
+        setBlob(position(name), in);
+    }
+
+    @Override
+    public void registerOutParameter(final String name, final int sqlType) throws SQLException {
+        registerOutParameter(position(name), sqlType);
+    }
+
+    @Override
+    public int getInt(final String name) throws SQLException {
+        return getInt(position(name));
     }
 
     private void bind(final int index, final Object x) throws SQLException {

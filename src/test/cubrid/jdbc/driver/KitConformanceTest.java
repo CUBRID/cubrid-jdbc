@@ -68,7 +68,8 @@ public class KitConformanceTest {
     }
 
     /**
-     * The only methods a kit class may replace: the wire, and the holdability core's rule gives.
+     * The only methods a kit class may replace: the wire, the parameter names core asks the server
+     * for ({@code position}), and the holdability core's rule gives.
      */
     private static final Set<String> WIRE =
             new HashSet<String>(
@@ -89,7 +90,9 @@ public class KitConformanceTest {
                             "setInt",
                             "setLong",
                             "setString",
+                            "setTime",
                             "setObject",
+                            "setBlob",
                             "setNull",
                             "clearParameters",
                             "registerOutParameter",
@@ -98,7 +101,8 @@ public class KitConformanceTest {
                             "getObject",
                             "wasNull",
                             "bound",
-                            "bind"));
+                            "bind",
+                            "position"));
 
     @Test
     public void kitStatementsReplaceOnlyTheWire() {

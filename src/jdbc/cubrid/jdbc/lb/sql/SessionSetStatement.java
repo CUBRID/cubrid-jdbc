@@ -458,29 +458,16 @@ public final class SessionSetStatement {
         SessionSetStatement last = NONE_RESULT;
         int statements = 0;
         int start = 0;
-        int i = 0;
-        final int len = sql.length();
-        while (i <= len) {
-            if (i < len) {
-                final int after = SqlLexer.skipCommentOrQuoted(sql, i);
-                if (after != i) {
-                    i = after;
-                    continue;
-                }
-                if (sql.charAt(i) != ';') {
-                    i++;
-                    continue;
-                }
-            }
-            final String part = sql.substring(start, i);
+        while (start <= sql.length()) {
+            final int end = SqlLexer.statementEnd(sql, start);
+            final String part = sql.substring(start, end);
             final int body = SqlLexer.skipWhitespaceAndComments(part, 0);
             if (body < part.length()) {
                 statements++;
-                last = parseStatement(part, written.substring(start, i), body);
+                last = parseStatement(part, written.substring(start, end), body);
                 all.then(last);
             }
-            start = i + 1;
-            i++;
+            start = end + 1;
         }
         if (statements == 1) {
             return last; // one statement and a ';' after it
@@ -489,9 +476,15 @@ public final class SessionSetStatement {
         return all.build();
     }
 
-    /** One statement with no top-level ';', its first word at {@code body}. */
+    /**
+     * One statement, its first word at {@code body}. Creating a routine runs none of its body, so
+     * it changes nothing.
+     */
     private static SessionSetStatement parseStatement(
             final String stmt, final String written, final int body) {
+        if (SqlLexer.createsARoutine(stmt, body)) {
+            return NONE_RESULT;
+        }
         if (startsWithSet(stmt, body)) {
             return parseSingle(stmt.substring(body), written.substring(body));
         }
@@ -1032,19 +1025,7 @@ public final class SessionSetStatement {
             return false;
         }
         int start = 0;
-        int i = 0;
-        while (i <= sql.length()) {
-            if (i < sql.length()) {
-                final int after = SqlLexer.skipCommentOrQuoted(sql, i);
-                if (after != i) {
-                    i = after;
-                    continue;
-                }
-                if (sql.charAt(i) != ';') {
-                    i++;
-                    continue;
-                }
-            }
+        while (start <= sql.length()) {
             final String first = wordAt(sql, start);
             final String second = "DROP".equals(first) ? wordAt(sql, skipWord(sql, start)) : null;
             if ("PREPARE".equals(first)
@@ -1053,8 +1034,7 @@ public final class SessionSetStatement {
                     || "VARIABLE".equals(second)) {
                 return true;
             }
-            start = i + 1;
-            i++;
+            start = SqlLexer.statementEnd(sql, start) + 1;
         }
         return false;
     }
@@ -1071,20 +1051,30 @@ public final class SessionSetStatement {
         if (sql == null || sql.indexOf('@') < 0) {
             return false;
         }
+        int start = 0;
+        while (start <= sql.length()) {
+            final int end = SqlLexer.statementEnd(sql, start);
+            if (!SqlLexer.createsARoutine(sql, start) && assignsUserVariableIn(sql, start, end)) {
+                return true;
+            }
+            start = end + 1;
+        }
+        return false;
+    }
+
+    /** Whether the statement {@code [start, end)} assigns a user variable. */
+    private static boolean assignsUserVariableIn(final String sql, final int start, final int end) {
         boolean atStatementStart = true;
         boolean inSet = false;
-        int i = 0;
-        while (i < sql.length()) {
+        int i = start;
+        while (i < end) {
             final int skipped = SqlLexer.skipCommentOrQuoted(sql, i);
             if (skipped != i) {
                 i = skipped;
                 continue;
             }
             final char c = sql.charAt(i);
-            if (c == ';') {
-                atStatementStart = true;
-                inSet = false;
-            } else if (atStatementStart && !Character.isWhitespace(c)) {
+            if (atStatementStart && !Character.isWhitespace(c)) {
                 atStatementStart = false;
                 inSet = startsWithSet(sql, i);
             }

@@ -90,6 +90,10 @@ public class IntoVariablesTest {
         assertEquals(Collections.emptySet(), IntoVariables.droppedBy("DROP VARIABLE @v, @w"));
         assertEquals(Collections.emptySet(), IntoVariables.droppedBy("DROP TABLE v"));
         assertEquals(names("A"), IntoVariables.droppedBy("SELECT 1 INTO a; DROP VARIABLE a"));
+        // An @ of an earlier statement does not reach this one (r6 m5, found in the corpus).
+        assertEquals(
+                names("A", "B"),
+                IntoVariables.droppedBy("SELECT 1 FROM t WHERE @b > 0; DROP VARIABLE a, b"));
     }
 
     @Test
@@ -138,7 +142,54 @@ public class IntoVariablesTest {
                                         + " db_root; end;")
                         .isEmpty());
         assertTrue(
-                IntoVariables.droppedBy("CREATE PROCEDURE p() AS BEGIN NULL; END; DROP VARIABLE x")
+                IntoVariables.assignedBy(
+                                "SELECT 1 FROM db_root; CREATE OR REPLACE PROCEDURE q() AS n INT;"
+                                        + " BEGIN SELECT 1 INTO n FROM db_root; SELECT 2 INTO n"
+                                        + " FROM db_root; END")
+                        .isEmpty());
+    }
+
+    /**
+     * r6 m5: the server ends a routine's body where its BEGIN and END balance, and runs what
+     * follows as statements of their own (measured on 11.4: each variable below then reads back).
+     */
+    @Test
+    public void aStatementAfterARoutineAssignsAndDrops() {
+        assertEquals(
+                names("V"),
+                IntoVariables.assignedBy(
+                        "CREATE PROCEDURE p() AS BEGIN NULL; END; SELECT 1 INTO v FROM db_root"));
+        assertEquals(
+                names("W"),
+                IntoVariables.assignedBy(
+                        "CREATE FUNCTION f() RETURN INT AS LANGUAGE JAVA NAME 'A.f() return int';"
+                                + " SELECT 2 INTO w FROM db_root"));
+        assertEquals(
+                names("Y"),
+                IntoVariables.assignedBy(
+                        "CREATE OR REPLACE PROCEDURE p() AS x INT := CASE WHEN 1 = 1 THEN 1"
+                                + " ELSE 2 END; BEGIN IF x = 1 THEN SELECT 1 INTO x FROM db_root;"
+                                + " END IF; LOOP EXIT; END LOOP; END; SELECT 3 INTO y FROM"
+                                + " db_root"));
+        assertEquals(
+                names("Y"),
+                IntoVariables.assignedBy(
+                        "CREATE PROCEDURE p() IS PROCEDURE q() AS x INT; BEGIN SELECT 1 INTO x"
+                                + " FROM db_root; END; BEGIN q(); END p; SELECT 4 INTO y FROM"
+                                + " db_root"));
+        assertEquals(
+                names("X"),
+                IntoVariables.droppedBy(
+                        "CREATE PROCEDURE p() AS BEGIN NULL; END; DROP VARIABLE x"));
+        assertEquals(
+                names("V"),
+                IntoVariables.assignedIfFailed(
+                        "CREATE PROCEDURE p() AS BEGIN NULL; END; SELECT 6 INTO v FROM db_root;"
+                                + " SELECT * FROM no_such"));
+        assertTrue(
+                IntoVariables.assignedIfFailed(
+                                "CREATE PROCEDURE p() AS x INT; BEGIN SELECT 1 INTO x FROM"
+                                        + " db_root; END")
                         .isEmpty());
     }
 

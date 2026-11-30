@@ -70,6 +70,33 @@ public class SessionVariableKitTest {
     }
 
     /**
+     * r6 m5: the server runs the statements after a routine's body, so a variable an INTO there
+     * creates lives in the write leg's session, where a read naming it then runs.
+     */
+    @Test
+    public void aVariableAnIntoAfterARoutineCreatesIsReadOnTheWriteLeg() throws Exception {
+        final Statement st = kit.open("readWeight=slave:1").createStatement();
+        st.execute("CREATE PROCEDURE p() AS BEGIN NULL; END; SELECT 1 INTO v FROM db_root");
+
+        st.executeQuery("SELECT v FROM db_root").close();
+
+        assertEquals(1, kit.runs(kit.rw(1), "SELECT v FROM db_root"));
+    }
+
+    /** r6 m5: a routine created after another statement of the string still runs no body. */
+    @Test
+    public void aRoutineAfterAnotherStatementCreatesNoSessionVariable() throws Exception {
+        final Statement st = kit.open("readWeight=slave:1").createStatement();
+        st.execute(
+                "SELECT 1 FROM db_root; CREATE OR REPLACE PROCEDURE q() AS n INT; BEGIN SELECT 1"
+                        + " INTO n FROM db_root; SELECT 2 INTO n FROM db_root; END");
+
+        st.executeQuery("SELECT n FROM t").close();
+
+        assertEquals(1, kit.runs(kit.ro(2), "SELECT n FROM t"));
+    }
+
+    /**
      * r5 m19: CUBRID keeps what the statements before a failing one did, so a variable an INTO
      * there created stays in the write leg's session, where a read naming it then runs.
      */

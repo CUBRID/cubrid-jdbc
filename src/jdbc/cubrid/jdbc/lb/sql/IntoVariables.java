@@ -30,12 +30,10 @@
 
 package cubrid.jdbc.lb.sql;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -67,9 +65,6 @@ public final class IntoVariables {
      * @return upper-cased names without a leading {@code :}; empty when there are none
      */
     public static Set<String> assignedBy(final String sql) {
-        if (createsARoutine(sql)) {
-            return Collections.emptySet();
-        }
         final Set<String> read = assignedByReading(sql);
         if (sql == null || sql.indexOf('\\') < 0) {
             return read;
@@ -90,15 +85,30 @@ public final class IntoVariables {
         }
 
         Set<String> names = null;
-        final int len = sql.length();
+        int start = 0;
+        while (start <= sql.length()) {
+            final int end = SqlLexer.statementEnd(sql, start);
+            names = assignedIn(sql, start, end, names);
+            start = end + 1;
+        }
+        return names == null ? Collections.<String>emptySet() : names;
+    }
+
+    /**
+     * {@code found} with what the statement {@code [start, stop)} assigns added. A routine being
+     * created starts with CREATE, so nothing its body holds is read as assigned.
+     */
+    private static Set<String> assignedIn(
+            final String sql, final int start, final int stop, final Set<String> found) {
+        Set<String> names = found;
         int depth = 0;
         int words = 0;
         boolean assigning = false;
         boolean insert = false;
         // 0: not in a list, 1: a name is expected (after INTO/TO or ','), 2: after a name
         int list = 0;
-        int i = 0;
-        while (i < len) {
+        int i = start;
+        while (i < stop) {
             final char c = sql.charAt(i);
             final int after = SqlLexer.skipCommentOrQuoted(sql, i);
             if (after != i) {
@@ -132,13 +142,7 @@ public final class IntoVariables {
                 continue;
             }
 
-            if (c == ';') {
-                depth = 0;
-                words = 0;
-                assigning = false;
-                insert = false;
-                list = 0;
-            } else if (c == '(') {
+            if (c == '(') {
                 depth++;
                 list = 0;
             } else if (c == ')') {
@@ -152,7 +156,7 @@ public final class IntoVariables {
             i++;
         }
 
-        return names == null ? Collections.<String>emptySet() : names;
+        return names;
     }
 
     /**
@@ -163,18 +167,30 @@ public final class IntoVariables {
      * @return upper-cased names; empty for any other statement
      */
     public static Set<String> droppedBy(final String sql) {
-        if (sql == null || createsARoutine(sql)) {
+        if (sql == null) {
             return Collections.emptySet();
         }
 
         Set<String> names = null;
-        final int len = sql.length();
+        int start = 0;
+        while (start <= sql.length()) {
+            final int end = SqlLexer.statementEnd(sql, start);
+            names = droppedIn(sql, start, end, names);
+            start = end + 1;
+        }
+        return names == null ? Collections.<String>emptySet() : names;
+    }
+
+    /** {@code found} with what the statement {@code [start, stop)} drops added. */
+    private static Set<String> droppedIn(
+            final String sql, final int start, final int stop, final Set<String> found) {
+        Set<String> names = found;
         String first = null;
         int words = 0;
         boolean drop = false;
         boolean sessionVariable = false;
-        int i = 0;
-        while (i < len) {
+        int i = start;
+        while (i < stop) {
             final char c = sql.charAt(i);
             final int after = SqlLexer.skipCommentOrQuoted(sql, i);
             if (after != i) {
@@ -205,17 +221,13 @@ public final class IntoVariables {
                 continue;
             }
 
-            if (c == ';') {
-                first = null;
-                words = 0;
-                drop = false;
-            } else if (c == '@') {
+            if (c == '@') {
                 sessionVariable = true;
             }
             i++;
         }
 
-        return names == null ? Collections.<String>emptySet() : names;
+        return names;
     }
 
     /**
@@ -242,41 +254,9 @@ public final class IntoVariables {
             if (i < len && sql.charAt(i) != ';' && ++statements > 1) {
                 return true;
             }
-            while (i < len && sql.charAt(i) != ';') {
-                final int after = SqlLexer.skipCommentOrQuoted(sql, i);
-                i = after != i ? after : i + 1;
-            }
-            i++;
+            i = SqlLexer.statementEnd(sql, i) + 1;
         }
         return false;
-    }
-
-    /**
-     * Whether {@code sql} creates a stored routine. The server compiles its body and runs none of
-     * it, so an {@code INTO} or {@code DROP VARIABLE} there touches no session, and the body's
-     * {@code ;} do not end the string's statement.
-     */
-    private static boolean createsARoutine(final String sql) {
-        if (sql == null) {
-            return false;
-        }
-        final List<String> words = new ArrayList<String>(4);
-        int i = SqlLexer.skipWhitespaceAndComments(sql, 0);
-        while (words.size() < 4
-                && i < sql.length()
-                && KeywordSqlClassifier.isIdentifierStart(sql.charAt(i))) {
-            final int end = KeywordSqlClassifier.scanIdentifierEnd(sql, i);
-            words.add(sql.substring(i, end).toUpperCase(Locale.ROOT));
-            i = SqlLexer.skipWhitespaceAndComments(sql, end);
-        }
-        int k = 0;
-        if (words.size() < 2 || !"CREATE".equals(words.get(k++))) {
-            return false;
-        }
-        if (words.size() >= 4 && "OR".equals(words.get(k)) && "REPLACE".equals(words.get(k + 1))) {
-            k += 2;
-        }
-        return "PROCEDURE".equals(words.get(k)) || "FUNCTION".equals(words.get(k));
     }
 
     /**

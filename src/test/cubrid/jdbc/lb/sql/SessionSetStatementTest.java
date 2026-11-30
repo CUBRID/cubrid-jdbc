@@ -607,6 +607,33 @@ public class SessionSetStatementTest {
         }
     }
 
+    /**
+     * r6 m5: creating a routine runs none of its body, so nothing in it changes the session; a
+     * statement after the body runs and does. The routine is one statement however many ';' its
+     * body holds.
+     */
+    @Test
+    public void aRoutineBodyChangesNoSessionButAStatementAfterItDoes() {
+        final String body = "CREATE PROCEDURE p() AS n INT; BEGIN SELECT 1 INTO n FROM db_root; ";
+        assertUntracked(body + "SELECT @collect_exec_stats := 1 INTO n FROM db_root; END");
+        assertFalse(
+                SessionSetStatement.assignsUserVariable(
+                        body + "SELECT @a := 1 INTO n FROM db_root; END"));
+        assertTrue(
+                SessionSetStatement.assignsUserVariable(body + "END; SELECT @a := 1 FROM db_root"));
+        assertEquals(
+                "SET NAMES utf8",
+                replay(body + "END; SET NAMES utf8").get(SessionSetStatement.NAMES_KEY));
+        assertEquals(
+                only(SessionSetStatement.NAMES_KEY),
+                SessionSetStatement.parse(body + "END; SET NAMES utf8").getPinsIfFailed());
+        assertTrue(
+                SessionSetStatement.parse(body + "SET NAMES utf8; END")
+                        .getPinsIfFailed()
+                        .isEmpty());
+        assertTrue(SessionSetStatement.preparesOrDropsAStatement(body + "END; DROP VARIABLE v"));
+    }
+
     /** Statistics collection and a lock timeout leave how a statement compiles alone. */
     @Test
     public void onlySomePinReasonsChangeHowAStatementCompiles() {

@@ -188,25 +188,12 @@ final class KeywordSqlClassifier implements SqlClassifier {
             return classifyNormalized(normalizeLeading(sql));
         }
 
-        final int len = sql.length();
         SqlClassification result = null;
         int start = 0;
-        int i = 0;
 
-        while (i <= len) {
-            if (i < len) {
-                final int after = SqlLexer.skipCommentOrQuoted(sql, i);
-                if (after != i) {
-                    i = after;
-                    continue;
-                }
-                if (sql.charAt(i) != ';') {
-                    i++;
-                    continue;
-                }
-            }
-
-            final String normalized = normalizeLeading(sql.substring(start, i));
+        while (start <= sql.length()) {
+            final int end = SqlLexer.statementEnd(sql, start);
+            final String normalized = normalizeLeading(sql.substring(start, end));
             if (normalized.length() > 0) {
                 final SqlClassification classified = classifyNormalized(normalized);
                 if (classified == SqlClassification.WRITE) {
@@ -214,8 +201,7 @@ final class KeywordSqlClassifier implements SqlClassifier {
                 }
                 result = result == null ? classified : mostRestrictive(result, classified);
             }
-            start = i + 1;
-            i++;
+            start = end + 1;
         }
 
         return result == null ? SqlClassification.UNKNOWN : result;

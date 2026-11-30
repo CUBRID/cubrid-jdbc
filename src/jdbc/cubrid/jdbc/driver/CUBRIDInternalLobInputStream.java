@@ -43,18 +43,20 @@ import java.sql.SQLException;
  * <p>An internal LOB column arrives as a locator, not as content, so the payload is pulled from the
  * server in bounded chunks over a download (STREAM_READ_*). The open brings the first chunk and the
  * server skips to the start offset. The server releases the handle when the value is read to its
- * end; {@link #close()} releases one that is still open.
+ * end; {@link #close()} releases one that is still open. A handle lives only in the transaction
+ * that opened it, so a read after that transaction ended opens the value again where it stopped.
  */
 public class CUBRIDInternalLobInputStream extends InputStream {
     private static final int CHUNK_SIZE = 128 * 1024;
     /* STREAM_KIND_INTERNAL_LOB_READ; config: version (int), 0 (int), start offset (long), locator */
     private static final int STREAM_KIND_INTERNAL_LOB_READ = 4;
     private static final int READ_CONFIG_VERSION = 1;
+    /* the server's ER_STREAM_NOT_OPEN: the handle is gone, with its transaction if not released */
+    private static final int ER_STREAM_NOT_OPEN = -1218;
 
     private final UConnection uconn;
     private final byte[] locator;
     private final long totalLength;
-    private final long startOffset;
     /* Absolute byte position (exclusive) at which this stream stops; totalLength when unbounded. Lets
      * getBinaryStream(pos, length) hand back a stream exactly `length` units long, per JDBC 4.0. */
     private final long endLimit;
@@ -84,7 +86,6 @@ public class CUBRIDInternalLobInputStream extends InputStream {
         this.uconn = uconn;
         this.locator = locator;
         this.totalLength = totalLength;
-        this.startOffset = startOffset;
         this.delivered = startOffset;
         if (length < 0) {
             this.endLimit = totalLength;
@@ -100,9 +101,10 @@ public class CUBRIDInternalLobInputStream extends InputStream {
         }
     }
 
+    /* opens at the next byte this stream has not received: startOffset at first */
     private byte[] readConfig() {
         ByteBuffer config = ByteBuffer.allocate(4 + 4 + 8 + locator.length);
-        config.putInt(READ_CONFIG_VERSION).putInt(0).putLong(startOffset).put(locator);
+        config.putInt(READ_CONFIG_VERSION).putInt(0).putLong(delivered).put(locator);
         return config.array();
     }
 
@@ -135,10 +137,28 @@ public class CUBRIDInternalLobInputStream extends InputStream {
         long remaining = endLimit - delivered;
         int want = remaining < CHUNK_SIZE ? (int) remaining : CHUNK_SIZE;
         int[] reply = new int[2];
-        int got;
-        int flags;
+        int got = 0;
+        int flags = 0;
+        if (opened) {
+            /* a failed read leaves the handle to close(): released already, unless the request never ran */
+            got =
+                    uconn.streamRead(
+                            handle, chunk, 0, want, UConnection.STREAM_FLAG_RELEASE_AT_EOF, reply);
+            if (got >= 0) {
+                flags = reply[0];
+            } else if (uconn.getRecentError().getJdbcErrorCode() == ER_STREAM_NOT_OPEN) {
+                /* its transaction ended (a commit, or another statement in auto-commit): open the
+                 * value again from here, so the read goes on as a develop LOB read does */
+                handle = 0;
+                opened = false;
+            } else {
+                throw serverFailure("cannot read the internal LOB stream");
+            }
+        }
         if (!opened) {
-            chunk = new byte[CHUNK_SIZE];
+            if (chunk == null) {
+                chunk = new byte[CHUNK_SIZE];
+            }
             long opening =
                     uconn.streamReadOpen(
                             STREAM_KIND_INTERNAL_LOB_READ,
@@ -154,15 +174,6 @@ public class CUBRIDInternalLobInputStream extends InputStream {
             handle = opening;
             got = reply[0];
             flags = reply[1];
-        } else {
-            /* a failed read leaves the handle to close(): released already, unless the request never ran */
-            got =
-                    uconn.streamRead(
-                            handle, chunk, 0, want, UConnection.STREAM_FLAG_RELEASE_AT_EOF, reply);
-            if (got < 0) {
-                throw serverFailure("cannot read the internal LOB stream");
-            }
-            flags = reply[0];
         }
         if ((flags & UConnection.STREAM_FLAG_RELEASED) != 0) {
             handle = 0;

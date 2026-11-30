@@ -697,6 +697,10 @@ public class UStatement implements AutoCloseable {
         if (relatedConnection.isConnectedToCubrid() == false) {
             return;
         }
+        /* with a stream open the CAS refuses the close; the cursor goes when its statement runs again or closes */
+        if (relatedConnection.isStreamOpen()) {
+            return;
+        }
 
         try {
             UFunctionCode code = UFunctionCode.CURSOR_CLOSE;

@@ -53,6 +53,12 @@ final class KitExec {
      * @return whether it produced a result set
      */
     boolean run(final String sql, final boolean call) throws SQLException {
+        synchronized (conn) { // core's execution holds its connection's monitor throughout
+            return runLocked(sql, call);
+        }
+    }
+
+    private boolean runLocked(final String sql, final boolean call) throws SQLException {
         complete();
         final KitUConnection socket = conn.kitU();
         final int code = socket.send((call ? "CALL " : "EXECUTE ") + sql);
@@ -70,6 +76,12 @@ final class KitExec {
     }
 
     int[] runBatch(final String sql, final int rows) throws SQLException {
+        synchronized (conn) {
+            return runBatchLocked(sql, rows);
+        }
+    }
+
+    private int[] runBatchLocked(final String sql, final int rows) throws SQLException {
         complete();
         final KitUConnection socket = conn.kitU();
         final int code = socket.send("BATCH " + rows + " " + sql);

@@ -173,6 +173,10 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
     // The write leg closed under this session (core's network timeout): never reopened, see
     // ensureConn.
     private volatile boolean legClosedUnderneath;
+    // Core's socket of the write connection rwSocketOf, as of the last publishRwSocket; read
+    // without a lock by isLegClosedUnderneath. Null for a stub connection without one.
+    private volatile UConnection rwSocket;
+    private Connection rwSocketOf;
     private final UnreachableEndpoints unreachFilter = new UnreachableEndpoints();
     // Pool-shared probe scheduler for backoff-bypass recovery; injected via openFromSettings.
     private final RecoveryBackoff backoff;
@@ -872,6 +876,30 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
     private void publishBinding() {
         binding =
                 sessRwEp == null ? LegBinding.UNBOUND : new LegBinding(sessRwEp, sessRoEp, roOnRw);
+        publishRwSocket();
+    }
+
+    /** Asks core for the write connection's socket only when that connection changed. */
+    private void publishRwSocket() {
+        final Connection rw = sessRwEp == null ? null : connsByEpId.get(sessRwEp.getId());
+        if (rw == rwSocketOf) {
+            return;
+        }
+        rwSocketOf = rw;
+        rwSocket = socketOf(rw);
+    }
+
+    private static UConnection socketOf(final Connection physical) {
+        if (!(physical instanceof CUBRIDConnection)) {
+            return null;
+        }
+        try {
+            return ((CUBRIDConnection) physical).getUConnection();
+        } catch (SQLException closed) {
+            return null;
+        } catch (RuntimeException stub) {
+            return null; // a stub connection may not carry a UConnection at all
+        }
     }
 
     /** {@inheritDoc} */
@@ -972,10 +1000,18 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
      * <p>Every connection this session closes leaves {@code connsByEpId} first, so a closed one
      * still there was closed under it. Only the write leg's connection counts, as the one core has;
      * a read leg on its own connection is replaced instead (see ensureConn).
+     *
+     * <p>An open write socket answers without a lock: {@code cancel()} asks this through {@code
+     * Statement.isClosed()} while another thread's statement holds the connection, or a failover
+     * holds this session to dial, and core's {@code cancel()} waits for neither.
      */
     public boolean isLegClosedUnderneath() {
         if (legClosedUnderneath) {
             return true;
+        }
+        final UConnection socket = rwSocket;
+        if (socket != null && !socket.isClosed()) {
+            return false;
         }
         synchronized (this) {
             Connection rwPhysical = sessRwEp == null ? null : connsByEpId.get(sessRwEp.getId());
@@ -1314,6 +1350,7 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
                 throw dialFailed;
             }
             connsByEpId.put(endpoint.getId(), physical);
+            publishRwSocket(); // when it was the write leg that was opened
             return physical;
         }
 

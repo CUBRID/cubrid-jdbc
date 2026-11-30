@@ -366,6 +366,28 @@ public class LoadBalanceSettingsFromUrlTest {
         }
     }
 
+    /**
+     * r6 m2: the bind address is checked with metrics off too, as every other LB option value is
+     * (spec 13.3).
+     */
+    @Test
+    public void aBindAddressWithWhiteSpaceAroundItIsRefusedWithMetricsOff() throws SQLException {
+        final String base = "jdbc:cubrid:loadbalance://node1,node2/testdb:::";
+        assertRefused(base + "?metricsPrometheusBind= 127.0.0.1", null);
+        assertRefused(base + "?metricsEnabled=false&metricsPrometheusBind=127.0.0.1 ", null);
+        final java.util.Properties info = new java.util.Properties();
+        info.setProperty("metricsPrometheusBind", "127.0.0.1 ");
+        assertRefused(base, info);
+
+        assertFalse(
+                LoadBalanceSettings.fromUrl(
+                                LoadBalanceUrlParser.parse(base + "?metricsPrometheusBind=0.0.0.0"),
+                                null,
+                                null)
+                        .getMetricsConfig()
+                        .isEnabled());
+    }
+
     private static void assertRefused(final String url, final java.util.Properties info) {
         try {
             LoadBalanceSettings.fromUrl(LoadBalanceUrlParser.parse(url), info, null);

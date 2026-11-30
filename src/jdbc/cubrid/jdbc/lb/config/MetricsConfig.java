@@ -142,6 +142,8 @@ public final class MetricsConfig {
         final int port = parseInt(options, OPT_PROMETHEUS_PORT, DEFAULT_PROMETHEUS_PORT, 1, 65535);
         final int interval =
                 parseInt(options, OPT_INTERVAL_SEC, DEFAULT_INTERVAL_SEC, 1, Integer.MAX_VALUE);
+        String bind = find(options, OPT_PROMETHEUS_BIND);
+        OptionKeys.refuseSurroundingSpace(OPT_PROMETHEUS_BIND, bind);
         if (!enabled) {
             return DISABLED;
         }
@@ -153,8 +155,6 @@ public final class MetricsConfig {
                             + " recording is on but nothing is exported");
         }
 
-        String bind = find(options, OPT_PROMETHEUS_BIND);
-        OptionKeys.refuseSurroundingSpace(OPT_PROMETHEUS_BIND, bind);
         if (bind != null && bind.length() == 0) {
             bind = null;
         }

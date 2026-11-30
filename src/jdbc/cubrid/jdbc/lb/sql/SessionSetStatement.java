@@ -428,25 +428,30 @@ public final class SessionSetStatement {
      * @return what it changed, never {@code null}
      */
     public static SessionSetStatement parse(final String sql) {
-        final SessionSetStatement read = parseReading(sql);
+        final SessionSetStatement read = parseReading(sql, sql);
         if (sql == null || sql.indexOf('\\') < 0) {
             return read;
         }
-        // As the classifier reads it: no_backslash_escapes is the server's, so both ways.
+        // As the classifier reads it: no_backslash_escapes is the server's, so both ways. The
+        // escaped copy keeps every position: statements are found in it, and replayed as written.
         final String escaped = SqlLexer.withBackslashEscapes(sql);
         if (escaped == null || escaped.equals(sql)) {
             return read;
         }
-        return new Builder().then(read).then(parseReading(escaped)).build();
+        return new Builder().then(read).then(parseReading(escaped, sql)).build();
     }
 
-    private static SessionSetStatement parseReading(final String sql) {
+    /**
+     * Statements are found in {@code sql}; the text a replay runs is taken from {@code written},
+     * the same text as the application wrote it.
+     */
+    private static SessionSetStatement parseReading(final String sql, final String written) {
         if (sql == null) {
             return NONE_RESULT;
         }
 
         if (sql.indexOf(';') < 0) {
-            return parseStatement(sql, SqlLexer.skipWhitespaceAndComments(sql, 0));
+            return parseStatement(sql, written, SqlLexer.skipWhitespaceAndComments(sql, 0));
         }
 
         final Builder all = new Builder();
@@ -471,7 +476,7 @@ public final class SessionSetStatement {
             final int body = SqlLexer.skipWhitespaceAndComments(part, 0);
             if (body < part.length()) {
                 statements++;
-                last = parseStatement(part, body);
+                last = parseStatement(part, written.substring(start, i), body);
                 all.then(last);
             }
             start = i + 1;
@@ -485,12 +490,14 @@ public final class SessionSetStatement {
     }
 
     /** One statement with no top-level ';', its first word at {@code body}. */
-    private static SessionSetStatement parseStatement(final String stmt, final int body) {
+    private static SessionSetStatement parseStatement(
+            final String stmt, final String written, final int body) {
         if (startsWithSet(stmt, body)) {
-            return parseSingle(stmt.substring(body));
+            return parseSingle(stmt.substring(body), written.substring(body));
         }
         return callsLogin(stmt, body)
-                ? replayOrPin(LOGIN_KEY, stmt.substring(body).trim())
+                ? replayOrPin(
+                        LOGIN_KEY, stmt.substring(body).trim(), written.substring(body).trim())
                 : parseExecStatistics(stmt, body, false);
     }
 
@@ -570,28 +577,32 @@ public final class SessionSetStatement {
         return -1;
     }
 
-    /** {@code stmt} starts with SET and holds a single statement (no top-level ';'). */
-    private static SessionSetStatement parseSingle(final String stmt) {
+    /**
+     * {@code stmt} starts with SET and holds a single statement (no top-level ';'); {@code written}
+     * is it as written.
+     */
+    private static SessionSetStatement parseSingle(final String stmt, final String written) {
         int pos = skipWord(stmt, 0);
         final String target = wordAt(stmt, pos);
-        final String text = stmt.trim();
+        final String scanned = stmt.trim();
+        final String text = written.trim();
         if ("NAMES".equals(target)) {
-            return replayOrPin(NAMES_KEY, text);
+            return replayOrPin(NAMES_KEY, scanned, text);
         }
         if ("TIMEZONE".equals(target)) {
-            return replayOrPin(TIMEZONE_KEY, text);
+            return replayOrPin(TIMEZONE_KEY, scanned, text);
         }
         if ("TIME".equals(target)) {
             pos = skipWord(stmt, pos);
             if ("ZONE".equals(wordAt(stmt, pos))) {
-                return replayOrPin(TIMEZONE_KEY, text);
+                return replayOrPin(TIMEZONE_KEY, scanned, text);
             }
             return NONE_RESULT;
         }
         if ("SYSTEM".equals(target)) {
             pos = skipWord(stmt, pos);
             if ("PARAMETERS".equals(wordAt(stmt, pos))) {
-                return parseParameters(stmt, skipWord(stmt, pos));
+                return parseParameters(stmt, written, skipWord(stmt, pos));
             }
         }
         if ("OPTIMIZATION".equals(target)) {
@@ -602,7 +613,7 @@ public final class SessionSetStatement {
             }
             // SET OPTIMIZATION LEVEL n sets optimization_level; levels 2/258/514 skip execution.
             return "LEVEL".equals(what)
-                    ? replayOrPin(OPTIMIZATION_LEVEL_KEY, text)
+                    ? replayOrPin(OPTIMIZATION_LEVEL_KEY, scanned, text)
                     : pin(UNKNOWN_PIN);
         }
         if ("TRACE".equals(target)) {
@@ -610,7 +621,7 @@ public final class SessionSetStatement {
             return replay(QUERY_TRACE_KEY, text);
         }
         if ("TRANSACTION".equals(target)) {
-            return parseTransaction(stmt, skipWord(stmt, pos));
+            return parseTransaction(stmt, written, skipWord(stmt, pos));
         }
         // SET @collect_exec_stats pins or releases; other SET @var and SET TRIGGER ...: not
         // tracked.
@@ -691,20 +702,29 @@ public final class SessionSetStatement {
      * {@code SET TRANSACTION} with its clauses from {@code pos}. ISOLATION LEVEL and LOCK TIMEOUT
      * are replayed under keys of their own, so a statement setting both is split in two.
      */
-    private static SessionSetStatement parseTransaction(final String stmt, final int pos) {
+    private static SessionSetStatement parseTransaction(
+            final String stmt, final String written, final int pos) {
         final int comma = secondClauseComma(stmt, pos);
         if (comma < 0) {
-            return parseTransactionClause(stmt.trim());
+            return parseTransactionClause(stmt.trim(), written.trim());
         }
         final String head = stmt.substring(0, pos).trim();
+        final String writtenHead = written.substring(0, pos).trim();
         return new Builder()
-                .then(parseTransactionClause(head + " " + stmt.substring(pos, comma).trim()))
-                .then(parseTransactionClause(head + " " + stmt.substring(comma + 1).trim()))
+                .then(
+                        parseTransactionClause(
+                                head + " " + stmt.substring(pos, comma).trim(),
+                                writtenHead + " " + written.substring(pos, comma).trim()))
+                .then(
+                        parseTransactionClause(
+                                head + " " + stmt.substring(comma + 1).trim(),
+                                writtenHead + " " + written.substring(comma + 1).trim()))
                 .build();
     }
 
-    /** A {@code SET TRANSACTION} with one clause. */
-    private static SessionSetStatement parseTransactionClause(final String text) {
+    /** A {@code SET TRANSACTION} with one clause, {@code written} as written. */
+    private static SessionSetStatement parseTransactionClause(
+            final String text, final String written) {
         final String upper = text.toUpperCase(Locale.ROOT);
         final boolean isolation = upper.contains("ISOLATION");
         final boolean lockTimeout = upper.contains("TIMEOUT");
@@ -714,7 +734,7 @@ public final class SessionSetStatement {
         if (isolation && lockTimeout) {
             return pin(UNKNOWN_PIN);
         }
-        return replayOrPin(isolation ? ISOLATION_LEVEL_KEY : LOCK_TIMEOUT_KEY, text);
+        return replayOrPin(isolation ? ISOLATION_LEVEL_KEY : LOCK_TIMEOUT_KEY, text, written);
     }
 
     /**
@@ -740,8 +760,12 @@ public final class SessionSetStatement {
         return -1;
     }
 
-    /** {@code SET SYSTEM PARAMETERS 'name=value[; name=value...]'} from {@code pos}. */
-    private static SessionSetStatement parseParameters(final String stmt, final int pos) {
+    /**
+     * {@code SET SYSTEM PARAMETERS 'name=value[; name=value...]'} from {@code pos}; the values are
+     * read from {@code written}, the statement as written.
+     */
+    private static SessionSetStatement parseParameters(
+            final String stmt, final String written, final int pos) {
         final int open = SqlLexer.skipWhitespaceAndComments(stmt, pos);
         if (open >= stmt.length() || stmt.charAt(open) != '\'') {
             return pin(UNKNOWN_PIN);
@@ -753,7 +777,7 @@ public final class SessionSetStatement {
         if (SqlLexer.skipWhitespaceAndComments(stmt, close) < stmt.length()) {
             return pin(UNKNOWN_PIN);
         }
-        final String list = stmt.substring(open + 1, close - 1).replace("''", "'");
+        final String list = written.substring(open + 1, close - 1).replace("''", "'");
         final List<String[]> pairs = parameterPairs(list);
         if (pairs == null) {
             return pin(UNKNOWN_PIN);
@@ -874,10 +898,14 @@ public final class SessionSetStatement {
         return true;
     }
 
-    /** Replays {@code stmt}, or pins under {@code key} until a replayable SET of it. */
-    private static SessionSetStatement replayOrPin(final String key, final String stmt) {
+    /**
+     * Replays {@code stmt} as {@code written}, or pins under {@code key} until a replayable SET of
+     * it.
+     */
+    private static SessionSetStatement replayOrPin(
+            final String key, final String stmt, final String written) {
         if (replayable(stmt)) {
-            return replay(key, stmt);
+            return replay(key, written);
         }
         final boolean takesValues = LOGIN_KEY.equals(key) || LOCK_TIMEOUT_KEY.equals(key);
         return new SessionSetStatement(

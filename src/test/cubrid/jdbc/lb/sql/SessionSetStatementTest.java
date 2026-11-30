@@ -284,6 +284,28 @@ public class SessionSetStatementTest {
                 replayed("SELECT 'It\\'s' FROM t; SET NAMES euckr"));
     }
 
+    /**
+     * r6 M3: the escaped reading only finds a statement; the text replayed is the one written,
+     * which the server reads as it read the original. A password with a backslash was replayed as
+     * {@code 'Pa__s1'}.
+     */
+    @Test
+    public void aStatementWithABackslashIsReplayedAsWritten() {
+        assertEquals(
+                Arrays.asList("CALL login('alice', 'Pa\\ss1') ON CLASS db_user"),
+                replayed("CALL login('alice', 'Pa\\ss1') ON CLASS db_user"));
+        assertEquals(
+                Arrays.asList("SET TIMEZONE 'Asia\\Seoul'"),
+                replayed("SET TIMEZONE 'Asia\\Seoul'"));
+        assertEquals(
+                Arrays.asList("SET SYSTEM PARAMETERS 'timezone=Asia\\Seoul'"),
+                replayed("SET SYSTEM PARAMETERS 'timezone=Asia\\Seoul'"));
+        // Seen only when a backslash escapes: replayed as written too.
+        assertEquals(
+                Arrays.asList("SET TIMEZONE 'Asia\\/Seoul'"),
+                replayed("SELECT 'It\\'s' FROM t; SET TIMEZONE 'Asia\\/Seoul'"));
+    }
+
     /** The engine reads '@' as a token of its own: white space or a comment may follow it. */
     @Test
     public void aVariableNameAfterSpaceOrCommentIsSeen() {

@@ -170,6 +170,36 @@ public class LbKitTest {
     }
 
     /**
+     * r6 M3: a login whose password has a backslash runs on the read leg and on the write leg a
+     * failover opens as written. The server refuses the password with the backslash rewritten.
+     */
+    @Test
+    public void aLoginWithABackslashInItsPasswordIsReplayedAsWritten() throws Exception {
+        final String login = "CALL login('alice', 'Pa\\ss1') ON CLASS db_user";
+        kit.server.failStatement(login.replace("\\s", "__"), -171);
+        final Connection conn = kit.open("readWeight=slave:1");
+        final Statement st = conn.createStatement();
+        st.execute(login);
+        rows(st.executeQuery("SELECT a FROM t"));
+        kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
+        try {
+            st.executeUpdate("UPDATE t SET a = 0");
+            fail("the write broker went away under the write");
+        } catch (SQLException lost) {
+            // a write sent is not run again
+        }
+
+        st.executeUpdate("UPDATE t SET a = 1");
+
+        assertEquals(1, kit.runs(kit.ro(2), login));
+        assertEquals(1, kit.runs(kit.rw(2), login));
+        assertEquals(1, kit.runs(kit.rw(2), "UPDATE t SET a = 1"));
+        for (KitServer.Request r : kit.server.requests()) {
+            assertTrue(r.toString(), r.what.indexOf("Pa__s1") < 0);
+        }
+    }
+
+    /**
      * r5 M2: a read leg closed by a fetch timeout is reopened on the next read. When its node stays
      * silent the reopen fails, the node is listed unreachable and the read moves as a failed read
      * does; core reads on the master and never sees the slave. Later reads do not dial the node.

@@ -971,13 +971,27 @@ public class LBStatement extends CUBRIDStatement {
 
     public String getQueryplan() throws SQLException {
         synchronized (lbConnection) {
-            return getQueryplanLocked();
+            return getQueryplanLocked(false);
         }
     }
 
-    private String getQueryplanLocked() throws SQLException {
+    /**
+     * {@link #getQueryplan()} for a prepared statement: its plan is its prepared server
+     * statement's, which leaves with the leg as core's does with its reconnect (-21017), so the
+     * physical statement the leg closed answers with core's refusal.
+     *
+     * @return the plan
+     * @throws SQLException as core's prepared statement does
+     */
+    String getQueryplanOfPrepared() throws SQLException {
+        synchronized (lbConnection) {
+            return getQueryplanLocked(true);
+        }
+    }
+
+    private String getQueryplanLocked(final boolean prepared) throws SQLException {
         checkClosed();
-        if (!isOpen(lastExecStmt)) {
+        if (lastExecStmt == null || (!prepared && lastExecStmt.isClosed())) {
             // Core's answer with no server statement: none ran, or the leg it ran on is gone.
             return super.getQueryplan();
         }

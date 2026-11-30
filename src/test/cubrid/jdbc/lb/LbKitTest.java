@@ -245,6 +245,85 @@ public class LbKitTest {
         }
     }
 
+    /** A connection whose write leg failed over to node 2, in manual commit. */
+    private Connection onTheSiblingWriteLeg() throws Exception {
+        final Connection conn =
+                kit.open("readWeight=slave:1", "writeFailbackProbeIntervalMs", Integer.valueOf(0));
+        kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
+        try {
+            conn.createStatement().executeUpdate("UPDATE t SET a = 1");
+            fail("the write broker went away under the write");
+        } catch (SQLException lost) {
+            // a write sent is not run again
+        }
+        conn.createStatement().executeUpdate("UPDATE t SET a = 1");
+        conn.setAutoCommit(false);
+        return conn;
+    }
+
+    /** Node 1's write broker is back, and another statement's commit fails the write leg back. */
+    private void failTheWriteLegBack(final Connection conn) throws Exception {
+        conn.commit();
+        kit.brokerBack(kit.rw(1));
+        final Statement st = conn.createStatement();
+        st.executeUpdate("UPDATE t SET a = 2");
+        conn.commit();
+        final int before = kit.runs(kit.rw(1), "UPDATE t SET a = 3");
+        st.executeUpdate("UPDATE t SET a = 3");
+        assertEquals(
+                "the write leg is back", before + 1, kit.runs(kit.rw(1), "UPDATE t SET a = 3"));
+    }
+
+    /**
+     * r6: wasNull() after the CALL's leg was replaced says what the last OUT value read said, as
+     * core's does after its reconnect (it keeps the flag on the statement, and a read that fails
+     * there leaves it).
+     */
+    @Test
+    public void wasNullAfterTheCallsLegWasReplacedIsWhatTheLastReadSaid() throws Exception {
+        for (String routine : new String[] {"q", "nulls"}) {
+            final Connection conn = onTheSiblingWriteLeg();
+            final CallableStatement cs = conn.prepareCall("CALL " + routine + "(?)");
+            cs.setInt(1, 1);
+            cs.execute();
+            cs.getInt(1);
+            final boolean wasNull = cs.wasNull();
+            failTheWriteLegBack(conn);
+
+            assertEquals(routine, wasNull, cs.wasNull());
+            try {
+                cs.getInt(1);
+                fail("the OUT value of a run on the replaced leg");
+            } catch (SQLException gone) {
+                // core: -21017; LB: -21103
+            }
+            assertEquals(routine, wasNull, cs.wasNull());
+        }
+    }
+
+    /**
+     * r6: a prepared statement's plan after its leg was replaced fails, as core's does after its
+     * reconnect (-21017: its prepared server statement is gone). A Statement's has no plan there,
+     * in core too.
+     */
+    @Test
+    public void aPreparedStatementsPlanAfterItsLegWasReplacedFailsAsCores() throws Exception {
+        final Connection conn = onTheSiblingWriteLeg();
+        final PreparedStatement ps = conn.prepareStatement("UPDATE t SET a = 4");
+        ps.executeUpdate();
+        final Statement st = conn.createStatement();
+        st.executeUpdate("UPDATE t SET a = 5");
+        failTheWriteLegBack(conn);
+
+        try {
+            ((cubrid.jdbc.driver.CUBRIDStatement) ps).getQueryplan();
+            fail("core's prepared statement has no server statement after its reconnect");
+        } catch (SQLException gone) {
+            // core: -21017; LB: the closed statement's own error
+        }
+        assertEquals("", ((cubrid.jdbc.driver.CUBRIDStatement) st).getQueryplan());
+    }
+
     /**
      * r5 M2: a read leg closed by a fetch timeout is reopened on the next read. When its node stays
      * silent the reopen fails, the node is listed unreachable and the read moves as a failed read

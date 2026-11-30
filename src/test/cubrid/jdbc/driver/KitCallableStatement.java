@@ -55,6 +55,7 @@ public class KitCallableStatement extends CUBRIDCallableStatement {
     private final String sql;
     private final Map<Integer, Object> binds = new TreeMap<Integer, Object>();
     private int parameterCount = -1;
+    private boolean wasNull;
 
     KitCallableStatement(final KitConnection c, final String sql) throws SQLException {
         super(c);
@@ -219,27 +220,33 @@ public class KitCallableStatement extends CUBRIDCallableStatement {
         getMaxRows();
     }
 
-    /** An OUT value derived from its position, the same on every node. */
+    /**
+     * An OUT value derived from its position, the same on every node; NULL for a routine whose name
+     * holds "nulls". As core's getters, a read records whether it was NULL for wasNull().
+     */
     @Override
     public int getInt(final int index) throws SQLException {
         getMaxRows();
-        return index * 10;
+        wasNull = sql.contains("nulls");
+        return wasNull ? 0 : index * 10;
     }
 
     @Override
     public String getString(final int index) throws SQLException {
-        return String.valueOf(getInt(index));
+        final int value = getInt(index);
+        return wasNull ? null : String.valueOf(value);
     }
 
     @Override
     public Object getObject(final int index) throws SQLException {
-        return Integer.valueOf(getInt(index));
+        final int value = getInt(index);
+        return wasNull ? null : Integer.valueOf(value);
     }
 
     @Override
     public boolean wasNull() throws SQLException {
         getMaxRows();
-        return false;
+        return wasNull;
     }
 
     @Override

@@ -979,7 +979,7 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
 
     @Override
     public String getQueryplan() throws SQLException {
-        return statementDelegate.getQueryplan();
+        return statementDelegate.getQueryplanOfPrepared();
     }
 
     @Override

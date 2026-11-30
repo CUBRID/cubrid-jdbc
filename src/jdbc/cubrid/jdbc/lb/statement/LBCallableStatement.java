@@ -145,6 +145,9 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
     private boolean inStep = true;
     // Whether the physical statement has run: in autocommit a CALL leaves its transaction open.
     private boolean ran;
+    // What core's wasNull() said after the last OUT value read: core keeps it on the statement,
+    // across its reconnect, and a read that fails leaves it.
+    private boolean lastWasNull;
     // The CALL's update count as its physical statement last held it, for once that statement's
     // leg is gone: core keeps the count on the statement across its reconnect.
     private int callUpdateCount = -1;
@@ -485,122 +488,131 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
 
     @Override
     public boolean wasNull() throws SQLException {
-        return call.wasNull();
+        if (closed()) {
+            return call.wasNull(); // core's refusal
+        }
+        return lastWasNull;
+    }
+
+    /** An OUT value just read: what core's wasNull() says of it is kept for wasNull(). */
+    private <T> T read(final T value) throws SQLException {
+        lastWasNull = call.wasNull();
+        return value;
     }
 
     @Override
     public int getInt(final int index) throws SQLException {
-        return call.getInt(index);
+        return read(call.getInt(index));
     }
 
     @Override
     public String getString(final int index) throws SQLException {
-        return call.getString(index);
+        return read(call.getString(index));
     }
 
     @Override
     public boolean getBoolean(final int index) throws SQLException {
-        return call.getBoolean(index);
+        return read(call.getBoolean(index));
     }
 
     @Override
     public byte getByte(final int index) throws SQLException {
-        return call.getByte(index);
+        return read(call.getByte(index));
     }
 
     @Override
     public short getShort(final int index) throws SQLException {
-        return call.getShort(index);
+        return read(call.getShort(index));
     }
 
     @Override
     public long getLong(final int index) throws SQLException {
-        return call.getLong(index);
+        return read(call.getLong(index));
     }
 
     @Override
     public float getFloat(final int index) throws SQLException {
-        return call.getFloat(index);
+        return read(call.getFloat(index));
     }
 
     @Override
     public double getDouble(final int index) throws SQLException {
-        return call.getDouble(index);
+        return read(call.getDouble(index));
     }
 
     @Override
     public byte[] getBytes(final int index) throws SQLException {
-        return call.getBytes(index);
+        return read(call.getBytes(index));
     }
 
     @Override
     public Date getDate(final int index) throws SQLException {
-        return call.getDate(index);
+        return read(call.getDate(index));
     }
 
     @Override
     public Time getTime(final int index) throws SQLException {
-        return call.getTime(index);
+        return read(call.getTime(index));
     }
 
     @Override
     public Timestamp getTimestamp(final int index) throws SQLException {
-        return call.getTimestamp(index);
+        return read(call.getTimestamp(index));
     }
 
     @Override
     public Object getObject(final int index) throws SQLException {
-        return call.getObject(index);
+        return read(call.getObject(index));
     }
 
     @Override
     public BigDecimal getBigDecimal(final int index) throws SQLException {
-        return call.getBigDecimal(index);
+        return read(call.getBigDecimal(index));
     }
 
     @Override
     public BigDecimal getBigDecimal(final int index, final int scale) throws SQLException {
-        return call.getBigDecimal(index, scale);
+        return read(call.getBigDecimal(index, scale));
     }
 
     @Override
     public Ref getRef(final int i) throws SQLException {
-        return call.getRef(i);
+        return read(call.getRef(i));
     }
 
     @Override
     public Blob getBlob(final int index) throws SQLException {
-        return call.getBlob(index);
+        return read(call.getBlob(index));
     }
 
     @Override
     public Clob getClob(final int index) throws SQLException {
-        return call.getClob(index);
+        return read(call.getClob(index));
     }
 
     @Override
     public Array getArray(final int i) throws SQLException {
-        return call.getArray(i);
+        return read(call.getArray(i));
     }
 
     @Override
     public Date getDate(final int index, final Calendar cal) throws SQLException {
-        return call.getDate(index, cal);
+        return read(call.getDate(index, cal));
     }
 
     @Override
     public Time getTime(final int index, final Calendar cal) throws SQLException {
-        return call.getTime(index, cal);
+        return read(call.getTime(index, cal));
     }
 
     @Override
     public Timestamp getTimestamp(final int index, final Calendar cal) throws SQLException {
-        return call.getTimestamp(index, cal);
+        return read(call.getTimestamp(index, cal));
     }
 
     @Override
     public URL getURL(final int index) throws SQLException {
-        return call.getURL(index);
+        return read(call.getURL(index));
     }
 
     @Override
@@ -749,123 +761,123 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
 
     @Override
     public String getString(final String pName) throws SQLException {
-        return call.getString(pName);
+        return read(call.getString(pName));
     }
 
     @Override
     public boolean getBoolean(final String pName) throws SQLException {
-        return call.getBoolean(pName);
+        return read(call.getBoolean(pName));
     }
 
     @Override
     public byte getByte(final String pName) throws SQLException {
-        return call.getByte(pName);
+        return read(call.getByte(pName));
     }
 
     @Override
     public short getShort(final String pName) throws SQLException {
-        return call.getShort(pName);
+        return read(call.getShort(pName));
     }
 
     @Override
     public int getInt(final String pName) throws SQLException {
-        return call.getInt(pName);
+        return read(call.getInt(pName));
     }
 
     @Override
     public long getLong(final String pName) throws SQLException {
-        return call.getLong(pName);
+        return read(call.getLong(pName));
     }
 
     @Override
     public float getFloat(final String pName) throws SQLException {
-        return call.getFloat(pName);
+        return read(call.getFloat(pName));
     }
 
     @Override
     public double getDouble(final String pName) throws SQLException {
-        return call.getDouble(pName);
+        return read(call.getDouble(pName));
     }
 
     @Override
     public byte[] getBytes(final String pName) throws SQLException {
-        return call.getBytes(pName);
+        return read(call.getBytes(pName));
     }
 
     @Override
     public Date getDate(final String pName) throws SQLException {
-        return call.getDate(pName);
+        return read(call.getDate(pName));
     }
 
     @Override
     public Time getTime(final String pName) throws SQLException {
-        return call.getTime(pName);
+        return read(call.getTime(pName));
     }
 
     @Override
     public Timestamp getTimestamp(final String pName) throws SQLException {
-        return call.getTimestamp(pName);
+        return read(call.getTimestamp(pName));
     }
 
     @Override
     public Object getObject(final String pName) throws SQLException {
-        return call.getObject(pName);
+        return read(call.getObject(pName));
     }
 
     @Override
     public Object getObject(final int i, final Map<String, Class<?>> map) throws SQLException {
-        return call.getObject(i, map);
+        return read(call.getObject(i, map));
     }
 
     @Override
     public Object getObject(final String pName, final Map<String, Class<?>> map)
             throws SQLException {
-        return call.getObject(pName, map);
+        return read(call.getObject(pName, map));
     }
 
     @Override
     public BigDecimal getBigDecimal(final String pName) throws SQLException {
-        return call.getBigDecimal(pName);
+        return read(call.getBigDecimal(pName));
     }
 
     @Override
     public Ref getRef(final String pName) throws SQLException {
-        return call.getRef(pName);
+        return read(call.getRef(pName));
     }
 
     @Override
     public Blob getBlob(final String pName) throws SQLException {
-        return call.getBlob(pName);
+        return read(call.getBlob(pName));
     }
 
     @Override
     public Clob getClob(final String pName) throws SQLException {
-        return call.getClob(pName);
+        return read(call.getClob(pName));
     }
 
     @Override
     public Array getArray(final String pName) throws SQLException {
-        return call.getArray(pName);
+        return read(call.getArray(pName));
     }
 
     @Override
     public Date getDate(final String pName, final Calendar cal) throws SQLException {
-        return call.getDate(pName, cal);
+        return read(call.getDate(pName, cal));
     }
 
     @Override
     public Time getTime(final String pName, final Calendar cal) throws SQLException {
-        return call.getTime(pName, cal);
+        return read(call.getTime(pName, cal));
     }
 
     @Override
     public Timestamp getTimestamp(final String pName, final Calendar cal) throws SQLException {
-        return call.getTimestamp(pName, cal);
+        return read(call.getTimestamp(pName, cal));
     }
 
     @Override
     public URL getURL(final String pName) throws SQLException {
-        return call.getURL(pName);
+        return read(call.getURL(pName));
     }
 
     @Override
@@ -914,62 +926,62 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
 
     @Override
     public Reader getCharacterStream(final int parameterIndex) throws SQLException {
-        return call.getCharacterStream(parameterIndex);
+        return read(call.getCharacterStream(parameterIndex));
     }
 
     @Override
     public Reader getCharacterStream(final String parameterName) throws SQLException {
-        return call.getCharacterStream(parameterName);
+        return read(call.getCharacterStream(parameterName));
     }
 
     @Override
     public Reader getNCharacterStream(final int parameterIndex) throws SQLException {
-        return call.getNCharacterStream(parameterIndex);
+        return read(call.getNCharacterStream(parameterIndex));
     }
 
     @Override
     public Reader getNCharacterStream(final String parameterName) throws SQLException {
-        return call.getNCharacterStream(parameterName);
+        return read(call.getNCharacterStream(parameterName));
     }
 
     @Override
     public NClob getNClob(final int parameterIndex) throws SQLException {
-        return call.getNClob(parameterIndex);
+        return read(call.getNClob(parameterIndex));
     }
 
     @Override
     public NClob getNClob(final String parameterName) throws SQLException {
-        return call.getNClob(parameterName);
+        return read(call.getNClob(parameterName));
     }
 
     @Override
     public String getNString(final int parameterIndex) throws SQLException {
-        return call.getNString(parameterIndex);
+        return read(call.getNString(parameterIndex));
     }
 
     @Override
     public String getNString(final String parameterName) throws SQLException {
-        return call.getNString(parameterName);
+        return read(call.getNString(parameterName));
     }
 
     @Override
     public RowId getRowId(final int parameterIndex) throws SQLException {
-        return call.getRowId(parameterIndex);
+        return read(call.getRowId(parameterIndex));
     }
 
     @Override
     public RowId getRowId(final String parameterName) throws SQLException {
-        return call.getRowId(parameterName);
+        return read(call.getRowId(parameterName));
     }
 
     @Override
     public SQLXML getSQLXML(final int parameterIndex) throws SQLException {
-        return call.getSQLXML(parameterIndex);
+        return read(call.getSQLXML(parameterIndex));
     }
 
     @Override
     public SQLXML getSQLXML(final String parameterName) throws SQLException {
-        return call.getSQLXML(parameterName);
+        return read(call.getSQLXML(parameterName));
     }
 
     @Override
@@ -1098,12 +1110,12 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
 
     @Override
     public <T> T getObject(final int parameterIndex, final Class<T> type) throws SQLException {
-        return call.getObject(parameterIndex, type);
+        return read(call.getObject(parameterIndex, type));
     }
 
     @Override
     public <T> T getObject(final String parameterName, final Class<T> type) throws SQLException {
-        return call.getObject(parameterName, type);
+        return read(call.getObject(parameterName, type));
     }
 
     // Core resolves the SQLType forms to the int forms above, which keep the registration.

@@ -300,8 +300,8 @@ public class CUBRIDDriverUrlModeTest {
 
     /**
      * The classic URL hides the trustStorePassword value in the URL it reports, so the URI URL does
-     * too. A load-balance URL may separate options with ';', and the value runs to the next '&'
-     * because a single-node URI value may hold a ';'.
+     * too, after a ';' as well (core ends a value there), and the value runs to the next '&'
+     * because a value may hold a ';'.
      */
     @Test
     public void maskUriUrlPasswordHidesTheTrustStorePasswordAsTheClassicUrlDoes() {
@@ -528,6 +528,31 @@ public class CUBRIDDriverUrlModeTest {
                 "jdbc:cubrid:loadbalance://node1,node2?rcTime=600",
                 CUBRIDDriver.maskUriUrlPassword(
                         "jdbc:cubrid:loadbalance://node1,node2?rcTime=600", null));
+    }
+
+    /**
+     * r6 m1: forms r5 m11 left. An invalid URI URL is quoted in its error, which applications log,
+     * without its password or the trustStorePassword value.
+     */
+    @Test
+    public void invalidUriUrlErrorsQuoteNoSecret() {
+        String[][] urls = {
+            {"jdbc:cubrid:loadbalance://h1,h2/demodb:dba:Adm@1n?2024", "2024"},
+            {"jdbc:cubrid://h1/demodb:dba:Adm@1n?2024", "2024"},
+            {"jdbc:cubrid:loadbalance://h1:99999/db:dba:p@ss:?trustStorePassword=tspsecret", "tsp"},
+            {"jdbc:cubrid:loadbalance://h1,h2/db?user=dba&password=secret", "secret"},
+            {"jdbc:cubrid://h1/db?user=dba&password=secret", "secret"},
+            {"jdbc:cubrid:loadbalance://127.0.0.1:33000:db:dba:Zq9/Wx8:", "Zq9"},
+            {"jdbc:cubrid:loadbalance://127.0.0.1:33000:db:dba:Zq9/Wx8:", "Wx8"},
+        };
+        for (String[] each : urls) {
+            try {
+                driver.connect(each[0], new Properties());
+                fail("must be refused: " + each[0]);
+            } catch (SQLException e) {
+                assertFalse(e.getMessage(), e.getMessage().contains(each[1]));
+            }
+        }
     }
 
     /**

@@ -105,7 +105,7 @@ public class CUBRIDDriver implements Driver {
             Pattern.compile(
                     "^jdbc:cubrid(-oracle|-mysql)?(:loadbalance)?://", Pattern.CASE_INSENSITIVE);
 
-    // A load-balance URL also separates options with ';'.
+    // Also after a ';', which ends an option value in core (ConnectionProperties.setProperties).
     private static final Pattern TRUST_STORE_PASSWORD =
             Pattern.compile("(?i)([?&;]truststorepassword=)[^&]*");
     private int conn_count = 0;
@@ -461,6 +461,8 @@ public class CUBRIDDriver implements Driver {
      * Masks a URI URL that could not be parsed, for its error message. Other drivers' URIs put
      * {@code user:password@} in front of the host, which {@link #maskUriUrlPassword} does not read
      * as credentials: with an {@code '@'} after the scheme, all of it up to the options is masked.
+     * A host token with more ':' than a host and its ports, or a database followed by a '?', shows
+     * credentials written where the CUBRID form has none; what follows is masked.
      *
      * <p>For the driver's load-balance path, which is in another package; it is not an API for
      * applications.
@@ -473,17 +475,47 @@ public class CUBRIDDriver implements Driver {
             return null;
         }
         int sep = url.indexOf(URL_SCHEME_SEPARATOR);
-        int authStart = sep + URL_SCHEME_SEPARATOR.length();
-        int at = url.lastIndexOf('@');
-        if (sep < 0 || at < authStart) {
-            return maskUriUrlPassword(url, null);
+        if (sep < 0) {
+            return url;
         }
-        // Core's rule finds the options after db:user:password:; a '?' before them is a
-        // credential's own.
+        int authStart = sep + URL_SCHEME_SEPARATOR.length();
+        if (url.lastIndexOf('@') >= authStart) {
+            // Core's rule finds the options after db:user:password:; short of that section, a '?'
+            // is a credential's own.
+            int end = credentialsEnd(url);
+            return url.substring(0, authStart)
+                    + "********"
+                    + (end < 0 ? "" : maskOptions(url.substring(end + 1)));
+        }
+        int slash = url.indexOf('/', authStart);
         int options = uriOptionsStart(url);
-        return url.substring(0, authStart)
-                + "********"
-                + (options < at ? "" : url.substring(options));
+        if (slash >= 0 && (options < 0 || slash < options)) {
+            for (String token : url.substring(authStart, slash).split("[,;]", -1)) {
+                if (token.length() - token.replace(":", "").length() > 2) {
+                    return url.substring(0, url.indexOf(':', authStart) + 1) + "********";
+                }
+            }
+            int dbEnd = slash + 1;
+            while (dbEnd < url.length() && url.charAt(dbEnd) != ':' && url.charAt(dbEnd) != '?') {
+                dbEnd++;
+            }
+            if (dbEnd < url.length() && url.charAt(dbEnd) == '?') {
+                return url.substring(0, dbEnd) + ":********";
+            }
+        }
+        return maskUriUrlPassword(url, null);
+    }
+
+    /** The ':' that ends {@code db:user:password:} written in full, or -1. */
+    private static int credentialsEnd(String url) {
+        int sep = url.indexOf(URL_SCHEME_SEPARATOR);
+        int colon = url.indexOf('/', sep + URL_SCHEME_SEPARATOR.length());
+        for (int i = 0; colon >= 0 && i < 3; i++) {
+            colon = url.indexOf(':', colon + 1);
+        }
+        return colon >= 0 && (colon == url.length() - 1 || url.charAt(colon + 1) == '?')
+                ? colon
+                : -1;
     }
 
     /**

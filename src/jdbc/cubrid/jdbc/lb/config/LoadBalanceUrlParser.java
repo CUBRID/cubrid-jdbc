@@ -74,6 +74,10 @@ public final class LoadBalanceUrlParser {
     private static final String REPLICA_MARKER = ";replica=";
     private static final String LOADBALANCE_MODE = "loadbalance";
     private static final Pattern HOST_PATTERN = Pattern.compile("[A-Za-z0-9._-]+");
+    // One option of core's URL_PATTERN (CUBRIDDriver), which joins them with '&'.
+    private static final Pattern OPTION = Pattern.compile("[a-zA-Z_0-9]+=[^&=?]+");
+    // An option name an error may quote: a former cubrid.lb.* key reads as one.
+    private static final Pattern QUOTABLE_NAME = Pattern.compile("[A-Za-z0-9_.-]+");
 
     private LoadBalanceUrlParser() {}
 
@@ -246,11 +250,9 @@ public final class LoadBalanceUrlParser {
 
         final String[] p = t.split(":", -1);
         if (p.length > 3) {
+            // Not quoted: a classic URL given this scheme puts db:user:password: here.
             throw LbExceptions.invalidUrl(
-                    "too many ':' in host token '"
-                            + t
-                            + "' (expected host[:rw_port[:ro_port]]): "
-                            + url,
+                    "too many ':' in a host token (expected host[:rw_port[:ro_port]]): " + url,
                     null);
         }
 
@@ -272,8 +274,7 @@ public final class LoadBalanceUrlParser {
         final String[] p = t.split(":", -1);
         if (p.length > 2) {
             throw LbExceptions.invalidUrl(
-                    "too many ':' in replica token '" + t + "' (expected host[:so_port]): " + url,
-                    null);
+                    "too many ':' in a replica token (expected host[:so_port]): " + url, null);
         }
 
         validateHost(p[0], t, url);
@@ -364,15 +365,26 @@ public final class LoadBalanceUrlParser {
             return options;
         }
 
-        // As core's URL grammar: every option is key=value with a value, so an empty '?', an empty
-        // option between separators and an empty value are refused, whatever the key.
-        final String[] entries = optionsStr.split("[&;]", -1);
-        for (int i = 0; i < entries.length; i++) {
-            final String entry = entries[i];
+        // As core, whatever the key: the URL takes name=value pairs joined by '&' (URL_PATTERN),
+        // refused as core refuses its URL, and quoting no value. A value then ends at its first ';'
+        // and sets nothing when that leaves it empty (ConnectionProperties.setProperties).
+        final String[] entries = optionsStr.split("&", -1);
+        for (String entry : entries) {
+            if (!OPTION.matcher(entry).matches()) {
+                final int eq = entry.indexOf('=');
+                final String key = eq < 0 ? "" : entry.substring(0, eq);
+                throw QUOTABLE_NAME.matcher(key).matches()
+                        ? JdbcEndpointConnSpecFactory.notValidInAUrl(key)
+                        : LbExceptions.invalidUrlLikeCore(url);
+            }
+        }
+        for (String entry : entries) {
             final int eq = entry.indexOf('=');
-            if (eq <= 0 || eq == entry.length() - 1) {
-                throw LbExceptions.invalidUrl(
-                        "malformed option '" + entry + "' (expected key=value): " + url, null);
+            final int semicolon = entry.indexOf(';', eq);
+            final String value =
+                    entry.substring(eq + 1, semicolon < 0 ? entry.length() : semicolon);
+            if (value.length() == 0) {
+                continue;
             }
 
             final String key = entry.substring(0, eq);
@@ -383,7 +395,7 @@ public final class LoadBalanceUrlParser {
             if (prior != null) {
                 options.remove(prior);
             }
-            options.put(key, entry.substring(eq + 1));
+            options.put(key, value);
         }
 
         return options;

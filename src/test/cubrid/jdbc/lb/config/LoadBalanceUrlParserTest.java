@@ -256,14 +256,56 @@ public class LoadBalanceUrlParserTest {
                         .getVariant());
     }
 
+    /**
+     * r6 m1: options as core's classic URL takes them. The URL holds name=value pairs joined by '&'
+     * (a value without '&', '=' or '?'), and a value ends at its first ';', the rest dropped, none
+     * set when that leaves it empty (ConnectionProperties.setProperties).
+     */
     @Test
-    public void parsesOptionsSeparatedBySemicolon() throws SQLException {
-        ParsedUrl p =
-                LoadBalanceUrlParser.parse(
-                        "jdbc:cubrid:loadbalance://n1/db:::?charSet=utf-8;rwPort=33000");
+    public void optionsAreReadAsCoreReadsThem() throws SQLException {
+        final String base = "jdbc:cubrid:loadbalance://n1/db:::?";
+        assertEquals(
+                "utf-8",
+                LoadBalanceUrlParser.parse(base + "charSet=utf-8;x").getOptions().get("charSet"));
+        assertEquals(
+                "utf-8",
+                LoadBalanceUrlParser.parse(base + "charSet=utf-8;").getOptions().get("charSet"));
+        assertTrue(LoadBalanceUrlParser.parse(base + "charSet=;x").getOptions().isEmpty());
+        assertEquals(
+                "ab",
+                LoadBalanceUrlParser.parse(base + "trustStorePassword=ab;cd")
+                        .getOptions()
+                        .get("trustStorePassword"));
+        assertEquals(
+                "slave:1",
+                LoadBalanceUrlParser.parse(base + "readWeight=slave:1;master:1")
+                        .getOptions()
+                        .get("readWeight"));
+        // A pair that sets nothing does not undo an earlier one.
+        assertEquals(
+                "utf-8",
+                LoadBalanceUrlParser.parse(base + "charSet=utf-8&charSet=;x")
+                        .getOptions()
+                        .get("charSet"));
 
-        assertEquals("utf-8", p.getOptions().get("charSet"));
-        assertEquals("33000", p.getOptions().get("rwPort"));
+        for (String refused :
+                new String[] {
+                    "charSet=utf-8;rwPort=33000",
+                    "metricsPrometheusBind=h?charSet=utf-8",
+                    "x-y=1",
+                    "charSet=utf-8&",
+                    "",
+                    "charSet=",
+                    "=1",
+                    "a==1"
+                }) {
+            try {
+                LoadBalanceUrlParser.parse(base + refused);
+                fail("core refuses ?" + refused);
+            } catch (SQLException e) {
+                assertEquals(refused, -23003, e.getErrorCode());
+            }
+        }
     }
 
     /** Duplicate option key (case-insensitive) → last occurrence wins, matching core. */
@@ -380,7 +422,6 @@ public class LoadBalanceUrlParserTest {
                     "?&",
                     "?rwPort=33000&",
                     "?rwPort=33000&&roPort=33002",
-                    "?rwPort=33000;",
                     "?readWeight=",
                     "?lbLogSql=",
                     "?connectTimeout="

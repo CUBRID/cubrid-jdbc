@@ -141,14 +141,19 @@ final class JdbcEndpointConnSpecFactory {
             final String value = e.getValue() == null ? "" : e.getValue();
             if (!PHYSICAL_OPTION_KEY.matcher(e.getKey()).matches()
                     || !PHYSICAL_OPTION_VALUE.matcher(value).matches()) {
-                throw LbExceptions.invalidUrl(
-                        "option '"
-                                + e.getKey()
-                                + "' is not valid in a CUBRID URL: the name takes letters, digits"
-                                + " and '_', the value must be non-empty without '&', '=' or '?'",
-                        null);
+                throw notValidInAUrl(e.getKey());
             }
         }
+    }
+
+    /** Core's URL grammar refuses option {@code key}; its value is not quoted. */
+    static SQLException notValidInAUrl(final String key) {
+        return LbExceptions.invalidUrl(
+                "option '"
+                        + key
+                        + "' is not valid in a CUBRID URL: the name takes letters, digits"
+                        + " and '_', the value must be non-empty without '&', '=' or '?'",
+                null);
     }
 
     private static String buildJdbcUrl(

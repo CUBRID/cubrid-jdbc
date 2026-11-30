@@ -302,6 +302,47 @@ public class LbKitTest {
     }
 
     /**
+     * r6 n2: the CALL prepared again after its leg was replaced has the current-transaction flag
+     * core's statement has after its reconnect: what the application set, or true once a run came
+     * after it, as core's execution sets it (measured on the sandbox).
+     */
+    @Test
+    public void aCallPreparedAgainHasTheCurrentTransactionFlagCoresStatementHas() throws Exception {
+        for (boolean runAfterSetting : new boolean[] {false, true}) {
+            final Connection conn = onTheSiblingWriteLeg();
+            final CallableStatement cs = conn.prepareCall("CALL q(?)");
+            cs.setInt(1, 1);
+            ((cubrid.jdbc.driver.CUBRIDStatement) cs).setCurrentTransaction(false);
+            if (runAfterSetting) {
+                cs.execute();
+            }
+            failTheWriteLegBack(conn);
+            final int prepared = preparesOn(kit.rw(1), "CALL q(?)");
+            cs.getQueryTimeout();
+            assertEquals("prepared again", prepared + 1, preparesOn(kit.rw(1), "CALL q(?)"));
+
+            assertEquals(
+                    "run after setting: " + runAfterSetting,
+                    runAfterSetting,
+                    ((cubrid.jdbc.driver.CUBRIDStatement) cs).isFromCurrentTransaction());
+        }
+    }
+
+    /**
+     * r6 n2: SQL the CALL's statement runs makes the flag true as well, as it does on core's one
+     * statement (measured on the sandbox).
+     */
+    @Test
+    public void sqlTheCallsStatementRunsSetsItsCurrentTransactionFlag() throws Exception {
+        final Connection conn = kit.open("readWeight=slave:1");
+        final CallableStatement cs = conn.prepareCall("CALL q(?)");
+        ((cubrid.jdbc.driver.CUBRIDStatement) cs).setCurrentTransaction(false);
+        cs.execute("UPDATE t SET a = 1");
+
+        assertTrue(((cubrid.jdbc.driver.CUBRIDStatement) cs).isFromCurrentTransaction());
+    }
+
+    /**
      * r6: a prepared statement's plan after its leg was replaced fails, as core's does after its
      * reconnect (-21017: its prepared server statement is gone). A Statement's has no plan there,
      * in core too.
@@ -533,6 +574,16 @@ public class LbKitTest {
                         });
         t.start();
         return t;
+    }
+
+    private int preparesOn(final String endpoint, final String sql) {
+        int n = 0;
+        for (KitServer.Request r : kit.server.requests()) {
+            if (r.endpoint.equals(endpoint) && r.what.equals("PREPARE " + sql)) {
+                n++;
+            }
+        }
+        return n;
     }
 
     private boolean sent(final String what) {

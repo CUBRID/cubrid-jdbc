@@ -151,6 +151,9 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
     // The CALL's update count as its physical statement last held it, for once that statement's
     // leg is gone: core keeps the count on the statement across its reconnect.
     private int callUpdateCount = -1;
+    // Core's isFromCurrentTransaction(): what the application set, or true once the CALL ran after
+    // it, as core's execution sets it. Kept here, so a statement prepared again answers it too.
+    private boolean fromCurrentTransaction = true;
 
     /** Whether the last run took SQL, which statementDelegate ran and answers for. */
     private boolean lastRanSql;
@@ -245,6 +248,9 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
     private CallableStatement onWriteLeg(final boolean forRun) throws SQLException {
         if (closed()) {
             return call; // core's refusal
+        }
+        if (forRun) {
+            fromCurrentTransaction = true;
         }
         if (forRun && valuesGoToOtherLegs) {
             statementDelegate.runsWith(parameterBinder.runOf(sql, true));
@@ -1788,12 +1794,13 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
 
     @Override
     public void setCurrentTransaction(final boolean is_from_current_transaction) {
+        fromCurrentTransaction = is_from_current_transaction;
         vendor().setCurrentTransaction(is_from_current_transaction);
         statementDelegate.setCurrentTransaction(is_from_current_transaction);
     }
 
     @Override
     public boolean isFromCurrentTransaction() {
-        return vendor().isFromCurrentTransaction();
+        return lastRanSql ? statementDelegate.isFromCurrentTransaction() : fromCurrentTransaction;
     }
 }

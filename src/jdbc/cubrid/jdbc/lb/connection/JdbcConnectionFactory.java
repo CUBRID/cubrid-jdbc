@@ -35,8 +35,8 @@ import java.sql.SQLException;
 import java.util.Properties;
 
 /**
- * Opens a physical JDBC connection for {@link SessionPhysicalConnManager} (test doubles or {@link
- * java.sql.DriverManager}).
+ * Opens a physical JDBC connection for {@link SessionPhysicalConnManager} (test doubles or the
+ * driver's own instance).
  */
 public interface JdbcConnectionFactory {
 

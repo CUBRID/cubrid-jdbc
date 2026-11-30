@@ -50,7 +50,6 @@ import cubrid.jdbc.lb.metrics.MetricsRegistry;
 import cubrid.jdbc.lb.state.RecoveryBackoff;
 import cubrid.jdbc.lb.statement.PreparedSql;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -115,11 +114,14 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
             new ConcurrentHashMap<String, AtomicInteger>();
 
     static final String RO_PHYSICAL_FAILOVER_REASON = FallbackReason.RO_PHYSICAL;
+    // The driver's own instance, as core's DataSource uses one: a leg does not depend on the
+    // registration in DriverManager, which another web application may undo (r7 m8).
+    private static final CUBRIDDriver DRIVER = new CUBRIDDriver();
     public static final JdbcConnectionFactory DRIVER_MANAGER =
             new JdbcConnectionFactory() {
                 public Connection getConnection(final String url, final Properties info)
                         throws SQLException {
-                    return DriverManager.getConnection(url, info);
+                    return DRIVER.connect(url, info);
                 }
 
                 public Connection getConnection(
@@ -127,8 +129,7 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
                         throws SQLException {
                     // LoadBalanceSettings read the CUBRID_JDBC_PROP file once and put the options a
                     // leg may take in this URL, so the leg does not read the file again.
-                    return ((CUBRIDDriver) DriverManager.getDriver(url))
-                            .connect(url, info, userUrl, false);
+                    return DRIVER.connect(url, info, userUrl, false);
                 }
             };
 

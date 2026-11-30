@@ -106,8 +106,9 @@ public class CUBRIDDriver implements Driver {
                     "^jdbc:cubrid(-oracle|-mysql)?(:loadbalance)?://", Pattern.CASE_INSENSITIVE);
 
     // Also after a ';', which ends an option value in core (ConnectionProperties.setProperties).
+    // The value runs to an '&' that starts another option: a '&' it holds is masked with it.
     private static final Pattern TRUST_STORE_PASSWORD =
-            Pattern.compile("(?i)([?&;]truststorepassword=)[^&]*");
+            Pattern.compile("(?i)([?&;]truststorepassword=)(?:(?!&[a-z_][a-z0-9_]*=).)*");
     private int conn_count = 0;
 
     /**
@@ -396,9 +397,9 @@ public class CUBRIDDriver implements Driver {
      * classic path uses to pick the user it connects with — and the password is always shown
      * masked. A non-URI (classic) URL is returned unchanged. Without a {@code '/'} before the
      * options there is no credential section, but positional credentials may still follow the
-     * hosts: everything after the first {@code ':'} up to the options is masked then. A credential
-     * section short of {@code db:user:pw:} does not show where its password ends, so everything
-     * after the database name is masked.
+     * hosts, and a {@code '?'} in them looks like the options: everything after the first {@code
+     * ':'} is masked then. A credential section short of {@code db:user:pw:} does not show where
+     * its password ends, so everything after the database name is masked.
      *
      * @param url the JDBC URL to mask; may be {@code null}
      * @param info connection properties supplying the effective {@code user}; may be {@code null}
@@ -424,9 +425,9 @@ public class CUBRIDDriver implements Driver {
         if (credStart < 0 || credStart > credEnd) {
             int colon = url.indexOf(':', authStart);
             if (colon < 0 || colon > credEnd) {
-                return url;
+                return url.substring(0, credEnd) + maskOptions(url.substring(credEnd));
             }
-            return url.substring(0, colon + 1) + "********" + maskOptions(url.substring(credEnd));
+            return url.substring(0, colon + 1) + "********";
         }
 
         String[] segs = url.substring(credStart + 1, credEnd).split(":", -1); // db:user:pw:

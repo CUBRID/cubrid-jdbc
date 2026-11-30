@@ -300,8 +300,8 @@ public class CUBRIDDriverUrlModeTest {
 
     /**
      * The classic URL hides the trustStorePassword value in the URL it reports, so the URI URL does
-     * too, after a ';' as well (core ends a value there), and the value runs to the next '&'
-     * because a value may hold a ';'.
+     * too, after a ';' as well (core ends a value there), and the value runs to the next '&' that
+     * starts an option, because a value may hold a ';' or a '&'.
      */
     @Test
     public void maskUriUrlPasswordHidesTheTrustStorePasswordAsTheClassicUrlDoes() {
@@ -323,6 +323,11 @@ public class CUBRIDDriverUrlModeTest {
                 "jdbc:cubrid://h:1/db:u:********:?trustStorePassword=********",
                 CUBRIDDriver.maskUriUrlPassword(
                         "jdbc:cubrid://h:1/db:u:pw:?trustStorePassword=t;p", null));
+        // r7 m5: a '&' not followed by an option name is the value's own.
+        assertEquals(
+                "jdbc:cubrid://h:1/db:u:********:?trustStorePassword=********&charSet=utf-8",
+                CUBRIDDriver.maskUriUrlPassword(
+                        "jdbc:cubrid://h:1/db:u:pw:?trustStorePassword=t&p&charSet=utf-8", null));
     }
 
     /**
@@ -498,7 +503,7 @@ public class CUBRIDDriverUrlModeTest {
     /**
      * Without the {@code /<db>} separator - or with a {@code /} only in an option value - there is
      * no credential section to mask, yet the password is still in the URL. Everything after the
-     * first host is hidden then, up to the options.
+     * first host is hidden then: a '?' there may be the password's own (r7 m5).
      */
     @Test
     public void uriUrlWithoutDatabaseSeparatorErrorDoesNotQuoteThePassword() {
@@ -521,9 +526,15 @@ public class CUBRIDDriverUrlModeTest {
                 CUBRIDDriver.maskUriUrlPassword(
                         "jdbc:cubrid:loadbalance://node1:33000:testdb:dba:s3cret:", null));
         assertEquals(
-                "jdbc:cubrid://node1:********?charSet=a/b:::",
+                "jdbc:cubrid://node1:********",
                 CUBRIDDriver.maskUriUrlPassword(
                         "jdbc:cubrid://node1:33000:testdb:dba:s3cret:?charSet=a/b:::", null));
+        assertEquals(
+                "jdbc:cubrid://h:********",
+                CUBRIDDriver.maskUriUrlPassword("jdbc:cubrid://h:9:testdb:dba:Pa?zz=Q9x:", null));
+        assertEquals(
+                "jdbc:cubrid://h?trustStorePassword=********",
+                CUBRIDDriver.maskUriUrlPassword("jdbc:cubrid://h?trustStorePassword=tp", null));
         assertEquals(
                 "jdbc:cubrid:loadbalance://node1,node2?rcTime=600",
                 CUBRIDDriver.maskUriUrlPassword(
@@ -544,6 +555,11 @@ public class CUBRIDDriverUrlModeTest {
             {"jdbc:cubrid://h1/db?user=dba&password=secret", "secret"},
             {"jdbc:cubrid:loadbalance://127.0.0.1:33000:db:dba:Zq9/Wx8:", "Zq9"},
             {"jdbc:cubrid:loadbalance://127.0.0.1:33000:db:dba:Zq9/Wx8:", "Wx8"},
+            // r7 m5: a '?' in a password written without '/<db>', a '&' in a trustStorePassword
+            {"jdbc:cubrid://h:9:testdb:dba:Pa?zz=Q9x:", "Q9x"},
+            {"jdbc:cubrid:loadbalance://h:9:testdb:dba:Pa?zz=Q9x:", "Q9x"},
+            {"jdbc:cubrid://h1:99999/db:dba:pw:?trustStorePassword=ab&Zq7x", "Zq7x"},
+            {"jdbc:cubrid:loadbalance://h1:99999/db:dba:pw:?trustStorePassword=ab&Zq7x", "Zq7x"},
         };
         for (String[] each : urls) {
             try {

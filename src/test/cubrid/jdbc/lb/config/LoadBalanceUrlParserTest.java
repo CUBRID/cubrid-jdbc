@@ -67,7 +67,10 @@ public class LoadBalanceUrlParserTest {
             "jdbc:cubrid:loadbalance://node1,node2/testdb:dba:s3cret:extra",
             // No '/<db>' at all, or a '/' only in an option value
             "jdbc:cubrid:loadbalance://node1:33000:testdb:dba:s3cret:",
-            "jdbc:cubrid:loadbalance://node1:33000:testdb:dba:s3cret:?charSet=a/b:::"
+            "jdbc:cubrid:loadbalance://node1:33000:testdb:dba:s3cret:?charSet=a/b:::",
+            // r7 m5: a '?' in that password, a '&' in a trustStorePassword
+            "jdbc:cubrid:loadbalance://node1:33000:testdb:dba:ab?s3cret:",
+            "jdbc:cubrid:loadbalance://node1:99999/testdb:dba:pw:?trustStorePassword=ab&s3cret"
         };
         for (String url : malformed) {
             try {

@@ -784,10 +784,12 @@ public class LoadBalanceConnection extends CUBRIDConnection {
         final String ownerId = "ps-" + PS_OWNER_SEQ.incrementAndGet();
         return new LBPreparedStatement.PhysicalPsProvider() {
             private PreparedStatement lastPrepared;
+            private boolean lastOnWriteConnection = true;
 
             public PreparedStatement getPreparedStatement(
                     final RouteTarget target, final String rawSql) throws SQLException {
                 Endpoint endpoint = routeStatement(target, rawSql);
+                lastOnWriteConnection = target != RouteTarget.TO_READ_ONLY || lastExecOnRwConn;
                 lastPrepared =
                         preparePhysical(
                                 endpoint,
@@ -798,6 +800,11 @@ public class LoadBalanceConnection extends CUBRIDConnection {
                                 resultSetConcurrency,
                                 resultSetHoldability);
                 return lastPrepared;
+            }
+
+            @Override
+            public boolean lastOnWriteConnection() {
+                return lastOnWriteConnection;
             }
 
             public void prepareOnBoundReadEndpoint(final String rawSql) throws SQLException {

@@ -414,6 +414,77 @@ public class LbKitTest {
     }
 
     /**
+     * r7 m4: a prepared statement that last ran on the read leg has no plan once another statement
+     * moved that leg, by a failover or a failback, as a Statement has none there. Core's connection
+     * reads on the master and keeps the plan; nothing of core's is lost there, so it fails nothing.
+     */
+    @Test
+    public void aPreparedStatementsPlanAfterItsReadLegWasReplacedIsEmpty() throws Exception {
+        for (boolean failBack : new boolean[] {false, true}) {
+            final LbKit three = new LbKit(3);
+            try {
+                final Connection conn =
+                        three.open(
+                                "readWeight=slave:1",
+                                "readFailbackProbeIntervalMs",
+                                Integer.valueOf(0));
+                final PreparedStatement ps = conn.prepareStatement("SELECT a FROM t WHERE a > ?");
+                ps.setInt(1, 0);
+                rows(ps.executeQuery());
+                final int home = physicalThatRan(three, "SELECT a FROM t WHERE a > ? [0]");
+                final String homeRo = endpointOf(three, home);
+                three.server.fault(homeRo, KitServer.Fault.REFUSE);
+                rows(conn.createStatement().executeQuery("SELECT a FROM t"));
+                if (failBack) {
+                    rows(ps.executeQuery()); // on the leg the read moved to
+                    three.brokerBack(homeRo);
+                    for (int i = 0; i < 5; i++) {
+                        rows(conn.createStatement().executeQuery("SELECT a FROM t"));
+                    }
+                    assertEquals(
+                            "the read leg is back home", homeRo, lastEndpoint(three, "SELECT a"));
+                }
+
+                assertEquals(
+                        "failback: " + failBack,
+                        "",
+                        ((cubrid.jdbc.driver.CUBRIDStatement) ps).getQueryplan());
+                assertTrue(!ps.isClosed());
+            } finally {
+                three.close();
+            }
+        }
+    }
+
+    private static int physicalThatRan(final LbKit on, final String what) {
+        for (KitServer.Request r : on.server.requests()) {
+            if (r.code == 0 && r.what.endsWith(" " + what)) {
+                return r.physical;
+            }
+        }
+        throw new AssertionError("ran: " + what + " " + on.server.requests());
+    }
+
+    private static String endpointOf(final LbKit on, final int physical) {
+        for (KitServer.Request r : on.server.requests()) {
+            if (r.physical == physical) {
+                return r.endpoint;
+            }
+        }
+        throw new AssertionError("physical " + physical);
+    }
+
+    private static String lastEndpoint(final LbKit on, final String prefix) {
+        String last = null;
+        for (KitServer.Request r : on.server.requests()) {
+            if (r.code == 0 && r.what.startsWith("EXECUTE " + prefix)) {
+                last = r.endpoint;
+            }
+        }
+        return last;
+    }
+
+    /**
      * r5 M2: a read leg closed by a fetch timeout is reopened on the next read. When its node stays
      * silent the reopen fails, the node is listed unreachable and the read moves as a failed read
      * does; core reads on the master and never sees the slave. Later reads do not dial the node.

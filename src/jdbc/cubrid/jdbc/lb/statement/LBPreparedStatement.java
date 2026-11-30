@@ -1189,7 +1189,7 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
         // delegate, and one prepared again after a leg change has none of them. So they are
         // re-applied on every execution; applyStmtProps also invokes applyVendorFlags.
         statementDelegate.applyStmtProps(ps);
-        statementDelegate.beginExecution(ps);
+        statementDelegate.beginExecution(ps, phyPsProvider.lastOnWriteConnection());
 
         return ps;
     }
@@ -1289,6 +1289,16 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
 
         PreparedStatement getPreparedStatement(RouteTarget target, String rawSql)
                 throws SQLException;
+
+        /**
+         * Whether the statement {@link #getPreparedStatement} returned last is on the write leg's
+         * connection, which core's one connection is: a read the read leg serves is not.
+         *
+         * @return whether it is on the write leg's connection
+         */
+        default boolean lastOnWriteConnection() {
+            return true;
+        }
 
         /**
          * Eager prepare on the session's bound READ endpoint - one endpoint, not several. A {@code

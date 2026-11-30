@@ -86,6 +86,8 @@ public class LBStatement extends CUBRIDStatement {
     private final List<String> batchedSql = new ArrayList<String>();
     private final List<Statement> phyStmts = new ArrayList<Statement>();
     private Statement lastExecStmt;
+    // Whether lastExecStmt is on the write leg's connection: its loss is core's reconnect.
+    private boolean lastExecOnWriteConnection = true;
     // Published BEFORE the physical execute call (unlike lastExecStmt, which is set only after the
     // call returns) so a concurrent cancel() targets the in-flight physical statement.
     private volatile Statement currentExecStmt;
@@ -977,8 +979,10 @@ public class LBStatement extends CUBRIDStatement {
 
     /**
      * {@link #getQueryplan()} for a prepared statement: its plan is its prepared server
-     * statement's, which leaves with the leg as core's does with its reconnect (-21017), so the
-     * physical statement the leg closed answers with core's refusal.
+     * statement's, which leaves with the write leg as core's does with its reconnect (-21017), so
+     * the physical statement that leg closed answers with core's refusal. One a replaced read leg
+     * closed has no plan, as a Statement there: core's connection, on the master, lost none (r7
+     * m4).
      *
      * @return the plan
      * @throws SQLException as core's prepared statement does
@@ -991,7 +995,8 @@ public class LBStatement extends CUBRIDStatement {
 
     private String getQueryplanLocked(final boolean prepared) throws SQLException {
         checkClosed();
-        if (lastExecStmt == null || (!prepared && lastExecStmt.isClosed())) {
+        if (lastExecStmt == null
+                || (!(prepared && lastExecOnWriteConnection) && lastExecStmt.isClosed())) {
             // Core's answer with no server statement: none ran, or the leg it ran on is gone.
             return super.getQueryplan();
         }
@@ -1127,9 +1132,20 @@ public class LBStatement extends CUBRIDStatement {
      * @param next the physical statement about to run
      */
     protected void beginExecution(final Statement next) {
+        beginExecution(next, true);
+    }
+
+    /**
+     * As {@link #beginExecution(Statement)}, for a prepared statement.
+     *
+     * @param next the physical statement about to run
+     * @param onWriteConnection whether it is on the write leg's connection, as core's is
+     */
+    void beginExecution(final Statement next, final boolean onWriteConnection) {
         closeResultOfAnotherStatement(next);
         lastRs = null;
         lastExecStmt = next;
+        lastExecOnWriteConnection = onWriteConnection;
         // Published before the physical call runs so cancel() can reach it.
         currentExecStmt = next;
     }

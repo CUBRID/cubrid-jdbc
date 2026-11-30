@@ -59,7 +59,7 @@ public class KitPreparedStatement extends CUBRIDPreparedStatement {
         super(c);
         this.sql = sql;
         this.hold = hold;
-        this.exec = new KitExec(c);
+        this.exec = new KitExec(c, this);
         final int code = c.kitU().send("PREPARE " + sql);
         if (code != 0) {
             throw new CUBRIDException(KitUConnection.error(code));

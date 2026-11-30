@@ -526,11 +526,6 @@ public final class CallableFailbackTest {
         return null;
     }
 
-    /**
-     * What a CALL prepared again is asked: its IN values and OUT registrations, then every
-     * statement attribute as {@code LBStatement.applyStmtProps} gives them (the defaults included,
-     * as a PreparedStatement's physical statement gets them at each run), then {@code next}.
-     */
     /** A run's calls, then the count LB keeps for when the leg goes (r6 m3). */
     private static List<String> run(final List<String> parameters, final int queryTimeout) {
         final List<String> out = calls(parameters, queryTimeout, "execute()");
@@ -538,6 +533,11 @@ public final class CallableFailbackTest {
         return out;
     }
 
+    /**
+     * What a CALL prepared again is asked: its IN values and OUT registrations, then every
+     * statement attribute as {@code LBStatement.applyStmtProps} gives them (the defaults included,
+     * as a PreparedStatement's physical statement gets them at each run), then {@code next}.
+     */
     private static List<String> calls(
             final List<String> parameters, final int queryTimeout, final String next) {
         final List<String> out = new ArrayList<String>(parameters);

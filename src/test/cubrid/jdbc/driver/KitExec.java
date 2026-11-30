@@ -39,11 +39,13 @@ import java.util.Locale;
 /** The one place a kit statement sends SQL and keeps what the server answered. */
 final class KitExec {
     final KitConnection conn;
+    private final CUBRIDStatement owner;
     private KitResultSet current;
     private int updateCount = -1;
 
-    KitExec(final KitConnection conn) {
+    KitExec(final KitConnection conn, final CUBRIDStatement owner) {
         this.conn = conn;
+        this.owner = owner;
     }
 
     /**
@@ -59,6 +61,7 @@ final class KitExec {
     }
 
     private boolean runLocked(final String sql, final boolean call) throws SQLException {
+        owner.setCurrentTransaction(true); // as core's executeCore
         complete();
         final KitUConnection socket = conn.kitU();
         final int code = socket.send((call ? "CALL " : "EXECUTE ") + sql);

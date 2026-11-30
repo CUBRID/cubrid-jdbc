@@ -31,9 +31,11 @@
 
 package cubrid.jdbc.lb.sql;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -116,8 +118,8 @@ public final class ReplayList {
                 return true;
             }
         }
-        if (t.startsWith("CALL ")) {
-            return t.contains("LOGIN") && t.contains("CLASS DB_USER");
+        if (t.startsWith("CALL")) {
+            return callsLogin(tokens(sql));
         }
         final String params = "SET SYSTEM PARAMETERS '";
         if (!t.startsWith(params) || t.indexOf('\'', params.length()) < 0) {
@@ -134,6 +136,70 @@ public final class ReplayList {
             }
         }
         return true;
+    }
+
+    /**
+     * {@code CALL [owner.]login(..) ON CLASS db_user} or {@code CALL [owner.]login(CLASS db_user,
+     * ..)}, names quoted or not, and a kit's {@code [..]} of bound values after it.
+     */
+    private static boolean callsLogin(final List<String> t) {
+        final int name = t.size() > 2 && ".".equals(t.get(2)) ? 3 : 1;
+        if (!is(t, 0, "CALL") || !is(t, name, "LOGIN") || !is(t, name + 1, "(")) {
+            return false;
+        }
+        if (is(t, name + 2, "CLASS") && is(t, name + 3, "DB_USER")) {
+            return true;
+        }
+        int depth = 0;
+        int close = name + 1;
+        for (; close < t.size(); close++) {
+            depth += "(".equals(t.get(close)) ? 1 : ")".equals(t.get(close)) ? -1 : 0;
+            if (depth == 0) {
+                break;
+            }
+        }
+        final int end = close + 4;
+        return is(t, close + 1, "ON")
+                && is(t, close + 2, "CLASS")
+                && is(t, close + 3, "DB_USER")
+                && (t.size() == end || (t.size() == end + 1 && t.get(end).startsWith("[")));
+    }
+
+    /** Whether token {@code i} is {@code word}, as a name quoted or not. */
+    private static boolean is(final List<String> t, final int i, final String word) {
+        if (i >= t.size()) {
+            return false;
+        }
+        final String token = t.get(i);
+        final boolean quoted = token.length() > 1 && "\"[`".indexOf(token.charAt(0)) >= 0;
+        return word.equals(quoted ? token.substring(1, token.length() - 1) : token);
+    }
+
+    /**
+     * The words, strings, quoted names and other characters of {@code sql} in upper case, its
+     * comments left out. Comments and quotes are read by the driver's lexer, tested on its own.
+     */
+    private static List<String> tokens(final String sql) {
+        final List<String> out = new ArrayList<String>();
+        int i = SqlLexer.skipWhitespaceAndComments(sql, 0);
+        while (i < sql.length()) {
+            int end = SqlLexer.skipCommentOrQuoted(sql, i);
+            if (end == i) {
+                end = i + 1;
+                while (isWordChar(sql.charAt(i))
+                        && end < sql.length()
+                        && isWordChar(sql.charAt(end))) {
+                    end++;
+                }
+            }
+            out.add(sql.substring(i, end).toUpperCase(Locale.ROOT));
+            i = SqlLexer.skipWhitespaceAndComments(sql, end);
+        }
+        return out;
+    }
+
+    private static boolean isWordChar(final char c) {
+        return Character.isLetterOrDigit(c) || c == '_' || c == '#';
     }
 
     private static Set<String> set(final String... names) {

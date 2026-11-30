@@ -151,6 +151,24 @@ public class SessionPropertyTableTest {
                         "SET_CAS_CHANGE_MODE " + CUBRIDConnection.CAS_CHANGE_MODE_KEEP));
     }
 
+    /**
+     * r6 n2: the answer is the mode the write leg had, as a CAS answers, also on a write leg a
+     * rebind opened, which the session state gave the mode first.
+     */
+    @Test
+    public void aCasChangeModeAnswersTheModeTheWriteLegHad() throws Exception {
+        final LoadBalanceConnection conn = kit.open("readWeight=slave:1");
+        assertEquals(
+                CUBRIDConnection.CAS_CHANGE_MODE_AUTO,
+                conn.setCASChangeMode(CUBRIDConnection.CAS_CHANGE_MODE_KEEP));
+
+        kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
+        assertEquals(
+                CUBRIDConnection.CAS_CHANGE_MODE_KEEP,
+                conn.setCASChangeMode(CUBRIDConnection.CAS_CHANGE_MODE_AUTO));
+        assertEquals(kit.rw(2), conn.getCurrentRwEndpoint().getId());
+    }
+
     private KitConnection liveLegOn(final String endpoint) {
         KitConnection found = null;
         for (KitConnection c : kit.server.live()) {

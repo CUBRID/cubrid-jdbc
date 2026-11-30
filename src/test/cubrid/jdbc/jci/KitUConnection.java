@@ -60,6 +60,7 @@ public class KitUConnection extends UConnection {
     private boolean autoCommit = true;
     private boolean active;
     private int isolation = CUBRIDIsolationLevel.TRAN_READ_COMMITTED;
+    private int casChangeMode = 1; // a CAS starts at CAS_CHANGE_MODE_AUTO
     private int networkTimeout;
 
     public KitUConnection(final Node node) {
@@ -187,10 +188,15 @@ public class KitUConnection extends UConnection {
         send("SET_LOCK_TIMEOUT " + timeout);
     }
 
+    /** The mode a CAS answers with: the one it had (cas_execute.c ux_set_cas_change_mode). */
     @Override
     public synchronized int setCASChangeMode(final int mode) {
-        send("SET_CAS_CHANGE_MODE " + mode);
-        return mode;
+        if (send("SET_CAS_CHANGE_MODE " + mode) != 0) {
+            return 0;
+        }
+        final int previous = casChangeMode;
+        casChangeMode = mode;
+        return previous;
     }
 
     @Override

@@ -48,7 +48,7 @@ public class KitStatement extends CUBRIDStatement {
     KitStatement(final KitConnection c, final int type, final int concur, final int hold) {
         super(c, type, concur);
         this.hold = hold;
-        this.exec = new KitExec(c);
+        this.exec = new KitExec(c, this);
     }
 
     /** Core's rule, applied to the holdability this statement was created with. */

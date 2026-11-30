@@ -60,7 +60,7 @@ public class KitCallableStatement extends CUBRIDCallableStatement {
     KitCallableStatement(final KitConnection c, final String sql) throws SQLException {
         super(c);
         this.sql = sql;
-        this.exec = new KitExec(c);
+        this.exec = new KitExec(c, this);
         final int code = c.kitU().send("PREPARE " + sql);
         if (code != 0) {
             throw new CUBRIDException(KitUConnection.error(code));

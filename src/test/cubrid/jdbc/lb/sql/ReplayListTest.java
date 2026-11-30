@@ -83,4 +83,19 @@ public class ReplayListTest {
         assertFalse(ReplayList.allows("CALL p()"));
         assertFalse(ReplayList.allows("UPDATE t SET a = 1"));
     }
+
+    /** r6 n2: a login is read by its tokens, not by the words it contains. */
+    @Test
+    public void aLoginIsLoginCalledOnTheClassDbUser() {
+        assertTrue(ReplayList.allows("CALL login('u', 'pw') ON CLASS /* c */ db_user"));
+        assertTrue(ReplayList.allows("call \"login\"('u', 'pw') on class [db_user]"));
+        assertTrue(ReplayList.allows("CALL dba.login('u', 'a)b') ON CLASS db_user"));
+        assertTrue(ReplayList.allows("CALL login(CLASS db_user, 'u', 'pw')"));
+        assertTrue(ReplayList.allows("CALL login(?, ?) ON CLASS db_user [u, pw]"));
+
+        assertFalse(ReplayList.allows("CALL add_user('login_bot', 'x') ON CLASS db_user"));
+        assertFalse(ReplayList.allows("CALL login_audit('u') ON CLASS db_user"));
+        assertFalse(ReplayList.allows("CALL login('u', 'pw') ON CLASS db_user_log"));
+        assertFalse(ReplayList.allows("CALL p('login') /* ON CLASS db_user */"));
+    }
 }

@@ -1428,6 +1428,7 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
         call.setArray(i, x);
     }
 
+    /** The physical statement holds the columns: prepared again if its leg is gone (§15.5.5). */
     @Override
     public ResultSetMetaData getMetaData() throws SQLException {
         return prepared().getMetaData();
@@ -1474,7 +1475,7 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
 
     @Override
     public ParameterMetaData getParameterMetaData() throws SQLException {
-        return prepared().getParameterMetaData();
+        return super.getParameterMetaData(); // core's refusal, before any prepare
     }
 
     @Override
@@ -1592,26 +1593,36 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
 
     /* ===== java.sql.Statement ===== */
 
+    // The statement attributes are read and set as core's are, on the statement: on
+    // statementDelegate, through core's checks, and on the physical statement held. One prepared
+    // again gets them from statementDelegate (r7 m1).
+
     @Override
     public int getMaxFieldSize() throws SQLException {
-        return prepared().getMaxFieldSize();
+        return statementDelegate.getMaxFieldSize();
     }
 
     @Override
     public void setMaxFieldSize(final int max) throws SQLException {
         statementDelegate.setMaxFieldSize(max);
-        prepared().setMaxFieldSize(max); // where core checks it
+        final CallableStatement attached = attached();
+        if (attached != null) {
+            attached.setMaxFieldSize(max);
+        }
     }
 
     @Override
     public int getMaxRows() throws SQLException {
-        return prepared().getMaxRows();
+        return statementDelegate.getMaxRows();
     }
 
     @Override
     public void setMaxRows(final int max) throws SQLException {
         statementDelegate.setMaxRows(max);
-        prepared().setMaxRows(max); // where core checks it
+        final CallableStatement attached = attached();
+        if (attached != null) {
+            attached.setMaxRows(max);
+        }
     }
 
     @Override
@@ -1625,13 +1636,16 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
 
     @Override
     public int getQueryTimeout() throws SQLException {
-        return prepared().getQueryTimeout();
+        return statementDelegate.getQueryTimeout();
     }
 
     @Override
     public void setQueryTimeout(final int seconds) throws SQLException {
         statementDelegate.setQueryTimeout(seconds);
-        prepared().setQueryTimeout(seconds); // where core checks it
+        final CallableStatement attached = attached();
+        if (attached != null) {
+            attached.setQueryTimeout(seconds);
+        }
     }
 
     @Override
@@ -1668,14 +1682,17 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
         }
     }
 
-    /** With the CALL's leg gone, the count the statement held, as core's after its reconnect. */
+    /**
+     * With the CALL's leg gone, or prepared again and not run since, the count the statement held,
+     * as core's after its reconnect.
+     */
     @Override
     public int getUpdateCount() throws SQLException {
         if (lastRanSql) {
             return statementDelegate.getUpdateCount();
         }
         final CallableStatement attached = attached();
-        return attached == null ? callUpdateCount : attached.getUpdateCount();
+        return attached == null || !ran ? callUpdateCount : attached.getUpdateCount();
     }
 
     /** With the CALL's leg gone, no more results, as core's after its reconnect. */
@@ -1699,33 +1716,39 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
     @Override
     public void setFetchDirection(final int direction) throws SQLException {
         statementDelegate.setFetchDirection(direction);
-        prepared().setFetchDirection(direction); // where core checks it
+        final CallableStatement attached = attached();
+        if (attached != null) {
+            attached.setFetchDirection(direction);
+        }
     }
 
     @Override
     public int getFetchDirection() throws SQLException {
-        return prepared().getFetchDirection();
+        return statementDelegate.getFetchDirection();
     }
 
     @Override
     public void setFetchSize(final int rows) throws SQLException {
         statementDelegate.setFetchSize(rows);
-        prepared().setFetchSize(rows); // where core checks it
+        final CallableStatement attached = attached();
+        if (attached != null) {
+            attached.setFetchSize(rows);
+        }
     }
 
     @Override
     public int getFetchSize() throws SQLException {
-        return prepared().getFetchSize();
+        return statementDelegate.getFetchSize();
     }
 
     @Override
     public int getResultSetConcurrency() throws SQLException {
-        return prepared().getResultSetConcurrency();
+        return statementDelegate.getResultSetConcurrency();
     }
 
     @Override
     public int getResultSetType() throws SQLException {
-        return prepared().getResultSetType();
+        return statementDelegate.getResultSetType();
     }
 
     @Override
@@ -1747,7 +1770,7 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
 
     @Override
     public int getResultSetHoldability() throws SQLException {
-        return prepared().getResultSetHoldability();
+        return statementDelegate.getResultSetHoldability();
     }
 
     @Override

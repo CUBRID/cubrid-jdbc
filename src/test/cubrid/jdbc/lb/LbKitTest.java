@@ -245,6 +245,54 @@ public class LbKitTest {
         }
     }
 
+    /**
+     * r7 m1: after another statement's failback replaced the leg a CALL ran on, its statement
+     * attributes are read and set as core's are, on the statement: no prepare reaches a server, and
+     * the count of its run stays. The CALL prepared again at its next run has them.
+     */
+    @Test
+    public void aCallsAttributesAfterItsLegWasReplacedAskNoServer() throws Exception {
+        final Connection conn = onTheSiblingWriteLeg();
+        final CallableStatement cs = conn.prepareCall("CALL q(?)");
+        cs.setInt(1, 1);
+        cs.setQueryTimeout(7);
+        cs.execute();
+        assertEquals(1, cs.getUpdateCount());
+        failTheWriteLegBack(conn);
+        final int prepares = prepares();
+
+        assertEquals(7, cs.getQueryTimeout());
+        cs.setQueryTimeout(9);
+        cs.setMaxRows(5);
+        cs.setFetchSize(3);
+        cs.setMaxFieldSize(10);
+        assertEquals(9, cs.getQueryTimeout());
+        assertEquals(5, cs.getMaxRows());
+        assertEquals(3, cs.getFetchSize());
+        assertEquals(10, cs.getMaxFieldSize());
+        assertEquals(ResultSet.FETCH_FORWARD, cs.getFetchDirection());
+        assertEquals(ResultSet.TYPE_FORWARD_ONLY, cs.getResultSetType());
+        assertEquals(ResultSet.CONCUR_READ_ONLY, cs.getResultSetConcurrency());
+        assertEquals(ResultSet.CLOSE_CURSORS_AT_COMMIT, cs.getResultSetHoldability());
+        assertEquals(1, cs.getUpdateCount());
+        assertEquals(kit.server.requests().toString(), prepares, prepares());
+
+        cs.execute();
+
+        final Statement physical = (Statement) field(cs, "call");
+        assertEquals(prepares + 1, prepares());
+        assertEquals(9, physical.getQueryTimeout());
+        assertEquals(5, physical.getMaxRows());
+        assertEquals(3, physical.getFetchSize());
+        assertEquals(10, physical.getMaxFieldSize());
+    }
+
+    private static Object field(final Object owner, final String name) throws Exception {
+        final java.lang.reflect.Field f = owner.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(owner);
+    }
+
     /** A connection whose write leg failed over to node 2, in manual commit. */
     private Connection onTheSiblingWriteLeg() throws Exception {
         final Connection conn =
@@ -318,7 +366,7 @@ public class LbKitTest {
             }
             failTheWriteLegBack(conn);
             final int prepared = preparesOn(kit.rw(1), "CALL q(?)");
-            cs.getQueryTimeout();
+            cs.setInt("p1", 2); // core asks the server for the names
             assertEquals("prepared again", prepared + 1, preparesOn(kit.rw(1), "CALL q(?)"));
 
             assertEquals(
@@ -622,6 +670,16 @@ public class LbKitTest {
         }
         assertTrue("ran: " + sql, found >= 0);
         return found;
+    }
+
+    private int prepares() {
+        int n = 0;
+        for (KitServer.Request r : kit.server.requests()) {
+            if (r.what.startsWith("PREPARE ")) {
+                n++;
+            }
+        }
+        return n;
     }
 
     private int preparesOn(final String endpoint, final String sql) {

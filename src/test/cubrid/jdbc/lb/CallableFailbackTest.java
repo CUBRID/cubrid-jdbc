@@ -289,6 +289,16 @@ public final class CallableFailbackTest {
         assertNull(cs.getResultSet());
         assertFalse(cs.getGeneratedKeys().next());
         assertFalse(cs.getMoreResults());
+        cs.setQueryTimeout(7); // r7 m1: core reads and sets these on the statement
+        assertEquals(7, cs.getQueryTimeout());
+        assertEquals(0, cs.getMaxRows());
+        assertEquals(ResultSet.TYPE_FORWARD_ONLY, cs.getResultSetType());
+        try {
+            cs.getParameterMetaData();
+            fail("core does not support it");
+        } catch (SQLException unsupported) {
+            // core's own refusal, without a prepare
+        }
 
         assertEquals(1, prepared.size());
         assertEquals(askedOfTheDeadOne, prepared.get(0).asked.size());
@@ -296,7 +306,7 @@ public final class CallableFailbackTest {
         cs.execute();
 
         assertEquals(
-                run(Arrays.asList("setInt(1, 9)", "registerOutParameter(2, 4)"), 0),
+                run(Arrays.asList("setInt(1, 9)", "registerOutParameter(2, 4)"), 7),
                 prepared.get(1).asked);
     }
 
@@ -308,13 +318,12 @@ public final class CallableFailbackTest {
         masterComesBack();
         write();
 
-        assertEquals(7, cs.getQueryTimeout());
+        cs.getMetaData();
 
         assertEquals(2, prepared.size());
         assertEquals(NODE1, prepared.get(1).node);
         assertEquals(
-                calls(Collections.<String>emptyList(), 7, "getQueryTimeout()"),
-                prepared.get(1).asked);
+                calls(Collections.<String>emptyList(), 7, "getMetaData()"), prepared.get(1).asked);
     }
 
     @Test

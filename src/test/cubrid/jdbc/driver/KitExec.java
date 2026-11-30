@@ -74,7 +74,7 @@ final class KitExec {
             updateCount = -1;
             return true;
         }
-        updateCount = call ? -1 : 1;
+        updateCount = 1; // a CALL's too, as core's reads after one on the sandbox
         return false;
     }
 

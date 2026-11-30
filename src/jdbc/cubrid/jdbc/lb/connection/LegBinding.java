@@ -54,7 +54,11 @@ public final class LegBinding {
         this.readOnRwFallback = readOnRwFallback;
     }
 
-    /** The write leg's endpoint, or null when unbound. */
+    /**
+     * The write leg's endpoint, or null when unbound.
+     *
+     * @return the write endpoint, or null
+     */
     public Endpoint getRwEndpoint() {
         return rwEndpoint;
     }
@@ -63,12 +67,18 @@ public final class LegBinding {
      * The read leg's endpoint, or null when unbound: the write endpoint itself for a master-role or
      * RW-only session. During a fallback, the read endpoint the session left, which failback climbs
      * back from.
+     *
+     * @return the read endpoint, or null
      */
     public Endpoint getReadEndpoint() {
         return readEndpoint;
     }
 
-    /** Whether every read broker failed, so reads run on the write leg's connection (roOnRw). */
+    /**
+     * Whether every read broker failed, so reads run on the write leg's connection (roOnRw).
+     *
+     * @return whether reads fell back onto the write leg's connection
+     */
     public boolean isReadOnRwFallback() {
         return readOnRwFallback;
     }
@@ -76,6 +86,8 @@ public final class LegBinding {
     /**
      * Whether reads run on the write leg's connection: by design (master role, RW-only) or after a
      * fallback.
+     *
+     * @return whether reads share the write leg's connection
      */
     public boolean readSharesRwConnection() {
         return readOnRwFallback
@@ -84,7 +96,11 @@ public final class LegBinding {
                         && readEndpoint.getId().equals(rwEndpoint.getId()));
     }
 
-    /** Where reads run: the write endpoint during a fallback, the read endpoint otherwise. */
+    /**
+     * Where reads run: the write endpoint during a fallback, the read endpoint otherwise.
+     *
+     * @return the endpoint reads run on
+     */
     public Endpoint getReadRunsOn() {
         return readOnRwFallback ? rwEndpoint : readEndpoint;
     }

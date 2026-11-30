@@ -3161,8 +3161,8 @@ public class LoadBalanceConnection extends CUBRIDConnection {
     }
 
     /**
-     * Records what a statement that succeeded changed in its session; see {@link
-     * SessionSets#afterStatementSucceeded(String, RouteTarget, BoundRun)}.
+     * Records what a statement that succeeded changed in its session; see {@code
+     * SessionSets.afterStatementSucceeded}.
      *
      * @param sql the statement as the application issued it
      * @param ranOn the leg it ran on

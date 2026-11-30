@@ -97,7 +97,11 @@ public final class SqlFacts {
         return v;
     }
 
-    /** {@link IntoVariables#assignedBy}. */
+    /**
+     * {@link IntoVariables#assignedBy}.
+     *
+     * @return the names an {@code INTO}/{@code TO} clause of the text assigns
+     */
     public Set<String> assignedVariables() {
         Set<String> v = assignedVariables;
         if (v == null) {
@@ -107,7 +111,11 @@ public final class SqlFacts {
         return v;
     }
 
-    /** {@link IntoVariables#droppedBy}. */
+    /**
+     * {@link IntoVariables#droppedBy}.
+     *
+     * @return the names a {@code DROP VARIABLE} of the text removes
+     */
     public Set<String> droppedVariables() {
         Set<String> v = droppedVariables;
         if (v == null) {
@@ -117,7 +125,11 @@ public final class SqlFacts {
         return v;
     }
 
-    /** {@link IntoVariables#assignedIfFailed}. */
+    /**
+     * {@link IntoVariables#assignedIfFailed}.
+     *
+     * @return the names the text may have assigned when it failed
+     */
     public Set<String> assignedIfFailed() {
         Set<String> v = assignedIfFailed;
         if (v == null) {
@@ -127,7 +139,11 @@ public final class SqlFacts {
         return v;
     }
 
-    /** {@link SessionSetStatement#assignsUserVariable}. */
+    /**
+     * {@link SessionSetStatement#assignsUserVariable}.
+     *
+     * @return whether the text assigns a user variable
+     */
     public boolean assignsUserVariable() {
         Boolean v = assignsUserVariable;
         if (v == null) {
@@ -137,7 +153,11 @@ public final class SqlFacts {
         return v.booleanValue();
     }
 
-    /** {@link SessionSetStatement#preparesOrDropsAStatement}. */
+    /**
+     * {@link SessionSetStatement#preparesOrDropsAStatement}.
+     *
+     * @return whether the text prepares or drops a statement
+     */
     public boolean preparesOrDropsAStatement() {
         Boolean v = preparesOrDropsAStatement;
         if (v == null) {

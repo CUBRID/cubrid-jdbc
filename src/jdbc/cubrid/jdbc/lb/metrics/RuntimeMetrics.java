@@ -99,7 +99,11 @@ public final class RuntimeMetrics {
         this.eventsEnabled = eventsEnabled;
     }
 
-    /** Whether {@link #recordEvent} keeps events, so a caller can skip building one. */
+    /**
+     * Whether {@link #recordEvent} keeps events, so a caller can skip building one.
+     *
+     * @return whether events are kept
+     */
     public boolean isEventsEnabled() {
         return enabled && eventsEnabled;
     }

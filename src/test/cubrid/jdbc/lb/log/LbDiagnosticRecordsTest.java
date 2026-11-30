@@ -87,7 +87,7 @@ public class LbDiagnosticRecordsTest {
 
     @Test
     public void enteringAndLeavingTheUnreachableSetAreBothRecorded() {
-        UnreachableEndpoints filter = new UnreachableEndpoints();
+        UnreachableEndpoints filter = new UnreachableEndpoints("testdb");
 
         filter.markUnreachable(EP, communicationFailure());
         filter.markReachable(EP);
@@ -104,7 +104,7 @@ public class LbDiagnosticRecordsTest {
 
     @Test
     public void aPoolMarkingTheSameNodeDownWritesOneLineNotOnePerConnection() {
-        UnreachableEndpoints filter = new UnreachableEndpoints();
+        UnreachableEndpoints filter = new UnreachableEndpoints("testdb");
 
         for (int i = 0; i < 100; i++) {
             filter.markUnreachable(EP, communicationFailure());
@@ -115,7 +115,7 @@ public class LbDiagnosticRecordsTest {
 
     @Test
     public void aFailureThatDoesNotMeanTheNodeIsDownDoesNotTouchTheSet() {
-        UnreachableEndpoints filter = new UnreachableEndpoints();
+        UnreachableEndpoints filter = new UnreachableEndpoints("testdb");
 
         // A plain statement error: the broker answered, so it is reachable.
         filter.markUnreachable(EP, new SQLException("syntax error", "42000", -493));

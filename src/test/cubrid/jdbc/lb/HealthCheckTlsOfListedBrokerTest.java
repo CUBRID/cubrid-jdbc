@@ -127,7 +127,7 @@ public final class HealthCheckTlsOfListedBrokerTest {
                         "jdbc:cubrid:loadbalance://hctnode1:33000:33002,hctnode2:33000:33002"
                                 + "/testdb:::?useSSL=true");
 
-        new UnreachableEndpoints()
+        new UnreachableEndpoints("testdb")
                 .healthCheckConnectsAs(settings.buildPhysicalJdbcSpec(new Properties(), NODE1));
 
         assertEquals(SslMode.REQUIRED, healthCheckMode());

@@ -178,7 +178,7 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
     // without a lock by isLegClosedUnderneath. Null for a stub connection without one.
     private volatile UConnection rwSocket;
     private Connection rwSocketOf;
-    private final UnreachableEndpoints unreachFilter = new UnreachableEndpoints();
+    private final UnreachableEndpoints unreachFilter;
     // Pool-shared probe scheduler for backoff-bypass recovery; injected via openFromSettings.
     private final RecoveryBackoff backoff;
     // Re-applies the logical session state to every freshly opened physical connection; set by the
@@ -219,6 +219,7 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
         this.config = loadBalanceSettings;
         this.connectionFactory = connectionFactory;
         this.backoff = backoff;
+        this.unreachFilter = new UnreachableEndpoints(loadBalanceSettings.getDatabaseName());
     }
 
     public void setSessionStateApplier(final SessionStateApplier applier) {
@@ -864,8 +865,9 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
                             + causeOf(ex));
             return;
         }
-        unreachFilter.markUnreachable(ep, ex);
-        unreachFilter.healthCheckConnectsAs(config.buildPhysicalJdbcSpec(clientInfo, ep));
+        if (unreachFilter.markUnreachable(ep, ex)) {
+            unreachFilter.healthCheckConnectsAs(config.buildPhysicalJdbcSpec(clientInfo, ep));
+        }
         backoff.startWindow(ep.getId(), System.nanoTime());
         // Surface WHY this candidate was skipped (otherwise swallowed unless all fail), so a
         // fallback onto a non-master RW is traceable to its root connect failure. FINE, not

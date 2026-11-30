@@ -32,14 +32,23 @@ package cubrid.jdbc.lb;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import cubrid.jdbc.lb.config.LoadBalanceSettings;
 import cubrid.jdbc.lb.config.LoadBalanceUrlParser;
+import cubrid.jdbc.lb.connection.EndpointConnManager;
+import cubrid.jdbc.lb.connection.JdbcConnectionFactory;
+import cubrid.jdbc.lb.connection.LegBinding;
 import cubrid.jdbc.lb.log.LbLogDedup;
 import cubrid.jdbc.lb.log.LogTestAccess;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Properties;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -94,6 +103,74 @@ public class LoadBalanceConnectionLogFlushTest {
         assertTrue("the pool is still open", LbTestAccess.exitFlushHook() != null);
         second.close();
         assertTrue("the last close removes it", LbTestAccess.exitFlushHook() == null);
+    }
+
+    /**
+     * r7 m10: a close that fails part way still takes the connection off the JVM-wide count, so the
+     * last close removes the shutdown flush. Left counted, the hook stayed for good: finalize()
+     * does not close a connection whose close already began.
+     */
+    @Test
+    public void aCloseThatFailsPartWayStillRemovesTheShutdownFlush() throws SQLException {
+        final LoadBalanceConnection conn = open();
+        conn.setConnectionManager(managerWhoseReleaseFails());
+        try {
+            conn.close();
+        } catch (IllegalStateException releaseFailed) {
+            // what failed is reported
+        }
+
+        assertEquals(0, LbTestAccess.liveConnections().get());
+        assertTrue("the last close removes it", LbTestAccess.exitFlushHook() == null);
+    }
+
+    /**
+     * r7 m10: a connection that fails to bind is closed whatever it throws, so it does not stay on
+     * the JVM-wide count. Only an SQLException closed it.
+     */
+    @Test
+    public void aConnectionThatFailsToBindWithARuntimeExceptionIsNotCounted() throws SQLException {
+        try {
+            LoadBalanceConnection.openFromSettings(
+                    URL,
+                    new Properties(),
+                    LoadBalanceSettings.fromUrl(LoadBalanceUrlParser.parse(URL)),
+                    new JdbcConnectionFactory() {
+                        public Connection getConnection(final String url, final Properties info) {
+                            throw new IllegalStateException("dial failed");
+                        }
+                    });
+            fail("the dial failed");
+        } catch (IllegalStateException dialFailed) {
+            // what failed is reported
+        }
+
+        assertEquals(0, LbTestAccess.liveConnections().get());
+        assertTrue("no open connection keeps it", LbTestAccess.exitFlushHook() == null);
+    }
+
+    private static EndpointConnManager managerWhoseReleaseFails() {
+        return (EndpointConnManager)
+                Proxy.newProxyInstance(
+                        EndpointConnManager.class.getClassLoader(),
+                        new Class<?>[] {EndpointConnManager.class},
+                        new InvocationHandler() {
+                            public Object invoke(final Object p, final Method m, final Object[] a) {
+                                if ("releasePhysicalConnections".equals(m.getName())) {
+                                    throw new IllegalStateException("release failed");
+                                }
+                                if ("binding".equals(m.getName())) {
+                                    return LegBinding.UNBOUND;
+                                }
+                                if (m.getReturnType() == Boolean.TYPE) {
+                                    return Boolean.FALSE;
+                                }
+                                if (m.getReturnType() == Integer.TYPE) {
+                                    return Integer.valueOf(0);
+                                }
+                                return null;
+                            }
+                        });
     }
 
     @Test

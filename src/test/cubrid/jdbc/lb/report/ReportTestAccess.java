@@ -43,7 +43,8 @@ public final class ReportTestAccess {
         synchronized (LbDistLog.class) {
             LbTestReflection.setStatic(LbDistLog.class, "armed", Boolean.FALSE);
             LbTestReflection.setStatic(LbDistLog.class, "intervalNanos", Long.valueOf(0L));
-            LbTestReflection.setStatic(LbDistLog.class, "target", null);
+            LbTestReflection.setStatic(LbDistLog.class, "weights", null);
+            LbTestReflection.setStatic(LbDistLog.class, "topology", null);
             LbTestReflection.setStatic(LbDistLog.class, "previous", Collections.emptyMap());
             ((AtomicLong) LbTestReflection.staticField(LbDistLog.class, "lastEmitNanos")).set(0L);
         }

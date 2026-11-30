@@ -413,6 +413,28 @@ public class LoadBalanceConnection extends CUBRIDConnection {
         }
 
         LoadBalanceConnection connection = new LoadBalanceConnection(url, info, config);
+        try {
+            bindNew(connection, url, info, config, connectionFactory);
+        } catch (SQLException | RuntimeException e) {
+            // Counted JVM-wide since its construction; never returned, so never closed (r7 m10).
+            try {
+                connection.close();
+            } catch (SQLException ignored) {
+                // best-effort cleanup; surface the original failure
+            }
+            throw e;
+        }
+
+        return connection;
+    }
+
+    private static void bindNew(
+            final LoadBalanceConnection connection,
+            final String url,
+            final Properties info,
+            final LoadBalanceSettings config,
+            final JdbcConnectionFactory connectionFactory)
+            throws SQLException {
         // Writes nothing after the first connection of a given URL.
         LbTopologyLog.declare(url, info, config);
         LbDistLog.configure(config);
@@ -429,21 +451,9 @@ public class LoadBalanceConnection extends CUBRIDConnection {
                         url, LbProps.copy(info), config, connectionFactory, backoff));
         // initSessionBindings opens physical connections and then applies session state
         // (isolation/holdability/...). If a post-bind step throws, the bound physical connections
-        // would
-        // leak, because this half-built LoadBalanceConnection is never returned and the caller
-        // never close()s it. Close it here before propagating.
-        try {
-            connection.initSessionBindings(config.buildEndpointTopology());
-        } catch (SQLException e) {
-            try {
-                connection.close();
-            } catch (SQLException ignored) {
-                // best-effort cleanup; surface the original failure
-            }
-            throw e;
-        }
-
-        return connection;
+        // would leak, because this half-built LoadBalanceConnection is never returned and the
+        // caller never close()s it: the caller closes it before propagating.
+        connection.initSessionBindings(config.buildEndpointTopology());
     }
 
     public LoadBalanceSettings getLbConfig() {
@@ -1442,6 +1452,21 @@ public class LoadBalanceConnection extends CUBRIDConnection {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
+        try {
+            releaseOnClose();
+        } finally {
+            // What this connection counts for JVM-wide goes whatever failed above: counted, it kept
+            // the shutdown hook and the metrics registration, and finalize() does not close again
+            // (r7 m10).
+            if (metricsRegistered) {
+                MetricsRegistry.unregister(routingMetrics.runtimeMetrics());
+                metricsRegistered = false;
+            }
+            LbRuntime.connectionClosed();
+        }
+    }
+
+    private void releaseOnClose() throws SQLException {
         // Logged before the release work and with the endpoints still readable: a pool discarding
         // healthy connections shows up as many very short lifetimes on particular endpoints, and
         // both facts are gone once the bindings are cleared below.
@@ -1483,7 +1508,6 @@ public class LoadBalanceConnection extends CUBRIDConnection {
             sessionTopology = null;
             sessionInitialized = false;
         }
-        LbRuntime.connectionClosed();
     }
 
     public synchronized boolean isClosed() throws SQLException {

@@ -107,6 +107,23 @@ public class LbDistLogTest {
     }
 
     /**
+     * r7 m10: the record keeps what it compares against, not the settings: they hold the URL's
+     * password, which this JVM-wide state would keep after every connection closed.
+     */
+    @Test
+    public void theArmedRecordKeepsNoSettingsWithTheirPassword() throws Exception {
+        LbDistLog.configure(settings(1, twoSlaves()));
+
+        for (java.lang.reflect.Field f : LbDistLog.class.getDeclaredFields()) {
+            if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                f.setAccessible(true);
+                final Object kept = f.get(null);
+                assertFalse(f.getName(), kept instanceof LoadBalanceSettings);
+            }
+        }
+    }
+
+    /**
      * r5 n1: the line says nothing about exporters, since one that metricsExport started may be
      * running. That DIST starts none is {@code
      * MetricsExportersTest#aConnectionThatOnlyWantsTheDistRecordStartsNoExporter}.

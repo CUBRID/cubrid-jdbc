@@ -91,7 +91,10 @@ public final class LbDistLog {
 
     private static volatile boolean armed;
     private static volatile long intervalNanos;
-    private static volatile LoadBalanceSettings target;
+    // What the record compares against, and nothing else of the settings: they hold the URL's
+    // password, which this JVM-wide state would keep past every connection (r7 m10).
+    private static volatile ReadWeight weights;
+    private static volatile ResolvedRoleTopology topology;
 
     // Guarded by the class monitor: only the CAS winner reaches emit(), but drainFinal() can run
     // concurrently on the shutdown thread.
@@ -120,7 +123,8 @@ public final class LbDistLog {
         }
 
         intervalNanos = TimeUnit.SECONDS.toNanos(sec);
-        target = config;
+        weights = config.getReadWeight();
+        topology = config.getResolvedTopology();
         lastEmitNanos.set(System.nanoTime());
         previous = MetricsRegistry.aggregateByEndpoint();
         armed = true;
@@ -217,7 +221,7 @@ public final class LbDistLog {
 
         StringBuilder b = new StringBuilder(220);
         b.append("LB DIST [conn] live=").append(total);
-        ReadWeight weights = target == null ? null : target.getReadWeight();
+        final ReadWeight weights = LbDistLog.weights;
         if (weights != null) {
             b.append(" readWeight ");
             NodeRole[] roles = NodeRole.values();
@@ -359,12 +363,8 @@ public final class LbDistLog {
      * nodes.
      */
     private static String targetPct(final String role) {
-        LoadBalanceSettings cfg = target;
-        if (cfg == null) {
-            return null;
-        }
-        ReadWeight weights = cfg.getReadWeight();
-        ResolvedRoleTopology topo = cfg.getResolvedTopology();
+        final ReadWeight weights = LbDistLog.weights;
+        final ResolvedRoleTopology topo = topology;
         if (weights == null || topo == null || weights.total() <= 0) {
             return null;
         }

@@ -1028,6 +1028,10 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
         return legClosedUnderneath;
     }
 
+    public UConnection publishedWriteSocket() {
+        return rwSocket;
+    }
+
     private void noteIfClosedUnderneath(final Connection physical) {
         try {
             if (physical.isClosed()) {

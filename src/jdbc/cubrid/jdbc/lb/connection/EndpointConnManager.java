@@ -30,6 +30,7 @@
 
 package cubrid.jdbc.lb.connection;
 
+import cubrid.jdbc.jci.UConnection;
 import cubrid.jdbc.lb.SessionLeg;
 import cubrid.jdbc.lb.config.Endpoint;
 import cubrid.jdbc.lb.config.EndpointTopology;
@@ -244,6 +245,14 @@ public interface EndpointConnManager {
      * @return whether the write leg of this session was closed under it
      */
     boolean isLegClosedUnderneath();
+
+    /**
+     * The write leg's socket as last published, read without a lock: core asks the session for it
+     * from inside a leg's own lock, where taking this manager's would invert the lock order.
+     *
+     * @return the socket, or {@code null} while no write leg is bound
+     */
+    UConnection publishedWriteSocket();
 
     /**
      * Whether the server's last reply on the bound write connection said a transaction is open

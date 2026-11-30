@@ -368,6 +368,10 @@ public class SimpleEndpointConnManager implements EndpointConnManager {
         return false;
     }
 
+    public cubrid.jdbc.jci.UConnection publishedWriteSocket() {
+        return null; // its legs carry no core socket
+    }
+
     public boolean isReadDisplaced() {
         return false;
     }

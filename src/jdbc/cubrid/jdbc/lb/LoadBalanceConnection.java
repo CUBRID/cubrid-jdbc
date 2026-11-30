@@ -2461,9 +2461,34 @@ public class LoadBalanceConnection extends CUBRIDConnection {
      * this session has two, so the write leg is the answer: it is the leg that exists for every
      * session, and it is the one an OID or a driver-internal caller means by "this connection".
      */
-    public synchronized UConnection getUConnection() throws SQLException {
-        checkClosed();
-        return extConn(getPhysicalConnForCmd(SessionLeg.RW), "getUConnection").getUConnection();
+    public UConnection getUConnection() throws SQLException {
+        // Core asks the owner of a leg's value objects for this inside the leg's lock, to decode a
+        // CLOB in a fetch. Every LB path takes this connection before a leg, so that call takes no
+        // lock here: the socket the manager published answers it (r7 M1).
+        if (calledInsideALeg()) {
+            if (closed.get()) {
+                throw LbExceptions.connectionClosed();
+            }
+            final EndpointConnManager mgr = connMgr;
+            final UConnection published = mgr == null ? null : mgr.publishedWriteSocket();
+            if (published != null) {
+                return published;
+            }
+        }
+        synchronized (this) {
+            checkClosed();
+            return extConn(getPhysicalConnForCmd(SessionLeg.RW), "getUConnection").getUConnection();
+        }
+    }
+
+    /** Whether this thread holds one of this session's legs: core is calling back from inside. */
+    private boolean calledInsideALeg() {
+        for (Connection leg : ownedLegs) {
+            if (Thread.holdsLock(leg)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override

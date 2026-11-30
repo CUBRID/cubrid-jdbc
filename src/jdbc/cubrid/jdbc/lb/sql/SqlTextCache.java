@@ -43,9 +43,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * cold hit is promoted back to hot, so a frequently used entry survives rotations. Each rotation
  * drops at most one generation, and the cache holds roughly two generations at most.
  *
- * <p>A text naming a login or a password is worked out each time and never kept: its credential
- * would outlive the connection on this JVM-wide heap (core keeps a statement's text no longer than
- * the statement and its connection).
+ * <p>A text that may hold a password is worked out each time and never kept: its credential would
+ * outlive the connection on this JVM-wide heap (core keeps a statement's text no longer than the
+ * statement and its connection).
  *
  * <p>The hot fill level is an {@link AtomicInteger}, so a miss needs no {@code size()} scan of the
  * map. Under concurrency the count is approximate: it only decides when to rotate, never what a
@@ -137,20 +137,64 @@ final class SqlTextCache<V> {
     }
 
     /**
-     * Whether {@code sql} holds the word login or password in any case: {@code CALL login(..)},
-     * {@code CREATE USER .. PASSWORD ..}, {@code ALTER USER .. PASSWORD ..}. A column of that name
-     * is only read each time.
+     * Whether {@code sql} may hold a password, in the forms the engine hides from its logs
+     * (hide_password.cpp): a call of add_user, set_password or login, and CREATE or ALTER USER or
+     * SERVER; and in a DBLINK connection string ({@code 'host:port:db:user:password:'}). Words in
+     * literals and comments count too. A column named after one is kept (r7 m6).
      */
     private static boolean namesACredential(final String sql) {
-        return holdsIgnoreCase(sql, "login") || holdsIgnoreCase(sql, "password");
-    }
-
-    private static boolean holdsIgnoreCase(final String sql, final String word) {
-        for (int i = 0, last = sql.length() - word.length(); i <= last; i++) {
-            if (sql.regionMatches(true, i, word, 0, word.length())) {
+        final int len = sql.length();
+        for (int start = 0; start < len; start++) {
+            if (!isWordChar(sql.charAt(start)) || start > 0 && isWordChar(sql.charAt(start - 1))) {
+                continue;
+            }
+            int end = start;
+            while (end < len && isWordChar(sql.charAt(end))) {
+                end++;
+            }
+            final int next = SqlLexer.skipWhitespaceAndComments(sql, end);
+            final boolean call = next < len && sql.charAt(next) == '(';
+            if (call && (is(sql, start, end, "add_user") || is(sql, start, end, "login"))
+                    || call && sql.regionMatches(true, start, "set_password", 0, 12)
+                    || (is(sql, start, end, "create") || is(sql, start, end, "alter"))
+                            && (is(sql, next, wordEnd(sql, next), "user")
+                                    || is(sql, next, wordEnd(sql, next), "server"))
+                    || call && is(sql, start, end, "dblink") && holdsAConnectionString(sql, next)) {
                 return true;
             }
+            start = end;
         }
         return false;
+    }
+
+    /** Whether the argument list opening at {@code open} starts with a literal of four ':'. */
+    private static boolean holdsAConnectionString(final String sql, final int open) {
+        final int quote = SqlLexer.skipWhitespaceAndComments(sql, open + 1);
+        if (quote >= sql.length() || sql.charAt(quote) != '\'') {
+            return false;
+        }
+        int colons = 0;
+        for (int i = quote + 1; i < sql.length() && sql.charAt(i) != '\''; i++) {
+            if (sql.charAt(i) == ':') {
+                colons++;
+            }
+        }
+        return colons >= 4;
+    }
+
+    private static boolean isWordChar(final char c) {
+        return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_';
+    }
+
+    private static int wordEnd(final String sql, final int start) {
+        int end = start;
+        while (end < sql.length() && isWordChar(sql.charAt(end))) {
+            end++;
+        }
+        return end;
+    }
+
+    private static boolean is(final String sql, final int start, final int end, final String word) {
+        return end - start == word.length() && sql.regionMatches(true, start, word, 0, end - start);
     }
 }

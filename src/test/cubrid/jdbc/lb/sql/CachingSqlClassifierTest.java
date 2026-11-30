@@ -79,8 +79,9 @@ public class CachingSqlClassifierTest {
     }
 
     /**
-     * r6 m7: a text naming a login or a password is classified each time. The cache is JVM-wide,
-     * and a password it kept outlived the connection that sent it.
+     * r6 m7: a text that may hold a password is classified each time. The cache is JVM-wide, and a
+     * password it kept outlived the connection that sent it. r7 m6: the forms are those the engine
+     * hides from its logs (hide_password.cpp), and a DBLINK connection string.
      */
     @Test
     public void aTextNamingACredentialIsNotKept() {
@@ -88,13 +89,38 @@ public class CachingSqlClassifierTest {
                 new String[] {
                     "CALL login('u', 'pw') ON CLASS db_user",
                     "CREATE USER u PASSWORD 'pw'",
-                    "alter user u password 'pw'"
+                    "alter user u password 'pw'",
+                    "CALL add_user('fred', 's3cret') ON CLASS db_user",
+                    "CALL set_password('s3cret') ON (SELECT u FROM db_user u WHERE name = 'F')",
+                    "{call dba.login(?, ?)}",
+                    "/* c */ CREATE SERVER s (HOST='h', PORT=3300, DBNAME=d, USER=u, PASSWORD='p')",
+                    "ALTER SERVER s CHANGE PASSWORD='p'",
+                    "SELECT * FROM DBLINK('h:33000:db:u:s3cret:', 'SELECT a FROM t') AS t(a INT)",
+                    "SELECT 1; create user u password 'pw'"
                 }) {
             CountingClassifier delegate = new CountingClassifier();
             CachingSqlClassifier cache = new CachingSqlClassifier(delegate, 8192);
             cache.classify(sql);
             cache.classify(sql);
             assertEquals(sql, 2, delegate.count);
+        }
+    }
+
+    /** r7 m6: a word that only looks like a credential is kept, as any other text is. */
+    @Test
+    public void aTextOnlyNamingACredentialsColumnIsKept() {
+        for (String sql :
+                new String[] {
+                    "SELECT last_login, password_hash FROM accounts WHERE id = ?",
+                    "UPDATE accounts SET password = ? WHERE id = ?",
+                    "SELECT * FROM DBLINK(srv1, 'SELECT a FROM t') AS t(a INT)",
+                    "CREATE TABLE login_audit (id INT)"
+                }) {
+            CountingClassifier delegate = new CountingClassifier();
+            CachingSqlClassifier cache = new CachingSqlClassifier(delegate, 8192);
+            cache.classify(sql);
+            cache.classify(sql);
+            assertEquals(sql, 1, delegate.count);
         }
     }
 

@@ -82,6 +82,8 @@ public final class CallableFailbackTest {
     private final List<PhysicalCall> prepared = new ArrayList<PhysicalCall>();
     // The type, concurrency and holdability of every physical Statement created, in order.
     private final List<String> createdWith = new ArrayList<String>();
+    // For each physical getUpdateCount(), whether the asking thread held the LB connection.
+    private final List<Boolean> countReadHoldingTheConnection = new ArrayList<Boolean>();
     private LoadBalanceConnection conn;
 
     private void open(final boolean masterDown) throws SQLException {
@@ -326,6 +328,23 @@ public final class CallableFailbackTest {
                 calls(Collections.<String>emptyList(), 7, "getMetaData()"), prepared.get(1).asked);
     }
 
+    /**
+     * r7 m2: the CALL's count is read while its run holds the connection, so another thread's
+     * failover cannot close the statement between the run and the read and fail a run that
+     * succeeded.
+     */
+    @Test
+    public void theCountOfARunIsReadWhileTheRunHoldsTheConnection() throws SQLException {
+        open(false);
+        CallableStatement cs = conn.prepareCall("CALL p(?, ?)");
+
+        cs.execute();
+        cs.executeUpdate();
+        cs.executeQuery();
+
+        assertEquals(Arrays.asList(true, true, true), countReadHoldingTheConnection);
+    }
+
     @Test
     public void resultsOfARunBeforeTheLegWasReplacedAreRefused() throws SQLException {
         open(false);
@@ -475,6 +494,9 @@ public final class CallableFailbackTest {
                         }
                         if (record != null) {
                             record.asked.add(name + args(a));
+                        }
+                        if ("getUpdateCount".equals(name)) {
+                            countReadHoldingTheConnection.add(Thread.holdsLock(conn));
                         }
                         if (name.startsWith("execute") && down.contains(node.getId())) {
                             throw new SQLException("lost", null, UErrorCode.ER_COMMUNICATION);

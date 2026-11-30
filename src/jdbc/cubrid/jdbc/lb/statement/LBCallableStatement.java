@@ -294,16 +294,20 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
      */
     private <T> T runCall(final SqlExecution<T> execution) throws SQLException {
         lastRanSql = false;
-        final T result =
-                statementDelegate.executeWithFailover(
-                        sql,
-                        statementDelegate.routeFor(RoutedSql.of(sql, lbConnection.sqlClassifier())),
-                        false,
-                        execution);
-        ran = true;
-        callUpdateCount = call.getUpdateCount();
-
-        return result;
+        return statementDelegate.executeWithFailover(
+                sql,
+                statementDelegate.routeFor(RoutedSql.of(sql, lbConnection.sqlClassifier())),
+                false,
+                new SqlExecution<T>() {
+                    public T run() throws SQLException {
+                        final T result = execution.run();
+                        // Read under the run's lock: another thread's failover could close the
+                        // statement after it, and fail a run that succeeded (r7 m2).
+                        ran = true;
+                        callUpdateCount = call.getUpdateCount();
+                        return result;
+                    }
+                });
     }
 
     @Override

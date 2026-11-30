@@ -176,7 +176,9 @@ public class LoadBalanceConnection extends CUBRIDConnection {
     private boolean readOnly = false;
     private String catalog = null;
 
-    private DatabaseMetaData rwMetaForCmd = null;
+    // The write leg's metadata while that connection is bound: read without the connection's
+    // monitor, kept and dropped under it.
+    private volatile DatabaseMetaData rwMetaForCmd = null;
     // One per connection, as core keeps one; closed with the connection.
     private final Object metaDataLock = new Object();
     private LBDatabaseMetaData metaData = null;
@@ -2794,20 +2796,23 @@ public class LoadBalanceConnection extends CUBRIDConnection {
      * go through the handler separately, in {@link #runRwMetaQuery}.
      */
     DatabaseMetaData rwMetaData() throws SQLException {
-        if (rwMetaForCmd != null) {
-            return rwMetaForCmd;
+        final DatabaseMetaData cached = rwMetaForCmd;
+        if (cached != null) {
+            return cached;
         }
 
-        rwMetaForCmd =
-                runRwCommand(
-                        "getMetaData",
-                        new SqlExecution<DatabaseMetaData>() {
-                            public DatabaseMetaData run() throws SQLException {
-                                return getPhysicalConnForCmd(SessionLeg.RW).getMetaData();
-                            }
-                        });
-
-        return rwMetaForCmd;
+        return runRwCommand(
+                "getMetaData",
+                new SqlExecution<DatabaseMetaData>() {
+                    public DatabaseMetaData run() throws SQLException {
+                        // Kept under the monitor a failover drops it under. Kept after the
+                        // command, it outlived a failover that ran in between (r7 m7).
+                        final DatabaseMetaData fetched =
+                                getPhysicalConnForCmd(SessionLeg.RW).getMetaData();
+                        rwMetaForCmd = fetched;
+                        return fetched;
+                    }
+                });
     }
 
     /** A failback moved {@code leg} home to {@code endpoint}. */

@@ -770,23 +770,38 @@ public final class SessionSetStatement {
         if (SqlLexer.skipWhitespaceAndComments(stmt, close) < stmt.length()) {
             return pin(UNKNOWN_PIN);
         }
-        final String list = written.substring(open + 1, close - 1).replace("''", "'");
-        final List<String[]> pairs = parameterPairs(list);
+        final String raw = written.substring(open + 1, close - 1);
+        final String scan = stmt.substring(open + 1, close - 1);
+        // The list as the server reads it, and where each of its characters is written: a doubled
+        // quote reads as one, and so does a backslash pair the escaped reading blanked.
+        final StringBuilder list = new StringBuilder(raw.length());
+        final int[] at = new int[raw.length() + 1];
+        for (int i = 0; i < raw.length(); ) {
+            at[list.length()] = i;
+            final boolean pair =
+                    raw.charAt(i) == '\'' || raw.charAt(i) == '\\' && scan.charAt(i) == '_';
+            list.append(raw.charAt(pair ? i + 1 : i));
+            i += pair ? 2 : 1;
+        }
+        at[list.length()] = raw.length();
+        final List<Param> pairs = parameterPairs(list.toString());
         if (pairs == null) {
             return pin(UNKNOWN_PIN);
         }
         final Builder result = new Builder();
-        for (final String[] pair : pairs) {
-            final String name = pair[0].toLowerCase(Locale.ROOT);
-            final String value = asListValue(pair[1]);
+        for (final Param pair : pairs) {
+            final String name = pair.name.toLowerCase(Locale.ROOT);
             if (REPLAYED_PARAMS.contains(name)) {
+                final String asWritten = raw.substring(at[pair.start], at[pair.end]);
+                final String read = name + "=" + asListValue(pair.value);
+                // A backslash reads by the server's no_backslash_escapes: such a pair is replayed
+                // as written, which that server read (r7 m3).
+                final boolean escapes = asWritten.indexOf('\\') >= 0 || read.indexOf('\\') >= 0;
                 result.then(
                         replay(
                                 replayKey(name),
                                 "SET SYSTEM PARAMETERS '"
-                                        + name
-                                        + "="
-                                        + value.replace("'", "''")
+                                        + (escapes ? asWritten : read.replace("'", "''"))
                                         + "'"));
             } else if (NON_SESSION_PARAMS.contains(name)) {
                 result.nonSessionParams.add(name);
@@ -797,13 +812,28 @@ public final class SessionSetStatement {
         return result.build();
     }
 
+    /** A name=value pair of a parameter list, and where it starts and ends in the list. */
+    private static final class Param {
+        final String name;
+        final String value;
+        final int start;
+        final int end;
+
+        Param(final String name, final String value, final int start, final int end) {
+            this.name = name;
+            this.value = value;
+            this.start = start;
+            this.end = end;
+        }
+    }
+
     /**
      * The name=value pairs of a parameter list as the engine's prm_get_next_param_value() reads
      * them: a name ends at white space or '=', which may be left out; an unquoted value ends at
      * white space or ';', which is optional between pairs. Null where the engine refuses the list.
      */
-    private static List<String[]> parameterPairs(final String list) {
-        final List<String[]> pairs = new ArrayList<String[]>();
+    private static List<Param> parameterPairs(final String list) {
+        final List<Param> pairs = new ArrayList<Param>();
         final int n = list.length();
         int p = skipSpaces(list, 0);
         while (p < n) {
@@ -838,12 +868,13 @@ public final class SessionSetStatement {
                     value.append(list.charAt(p++));
                 }
             }
+            final int end = p;
             // The engine takes one ';' and white space between pairs; a list it refuses fails on
             // RW and is not replayed.
             while (p < n && (Character.isWhitespace(list.charAt(p)) || list.charAt(p) == ';')) {
                 p++;
             }
-            pairs.add(new String[] {name, value.toString()});
+            pairs.add(new Param(name, value.toString(), nameStart, end));
         }
         return pairs;
     }

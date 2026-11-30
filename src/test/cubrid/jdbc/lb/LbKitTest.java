@@ -200,6 +200,32 @@ public class LbKitTest {
     }
 
     /**
+     * r7 m3: on a server that reads backslash escapes, a parameter whose value a backslash escapes
+     * is replayed as written on the write leg a failover opens. Quoted again, the server refused
+     * the replay (-493), so no write leg could open and every write failed until close.
+     */
+    @Test
+    public void aParameterWithABackslashIsReplayedAsWrittenOnANewWriteLeg() throws Exception {
+        final String set = "SET SYSTEM PARAMETERS 'timezone=\\'Asia/Seoul\\''";
+        kit.server.failStatement("SET SYSTEM PARAMETERS 'timezone=\\''Asia/Seoul\\'''", -493);
+        final Connection conn = kit.open("readWeight=slave:1");
+        final Statement st = conn.createStatement();
+        st.execute(set);
+        kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
+        try {
+            st.executeUpdate("UPDATE t SET a = 0");
+            fail("the write broker went away under the write");
+        } catch (SQLException lost) {
+            // a write sent is not run again
+        }
+
+        st.executeUpdate("UPDATE t SET a = 1");
+
+        assertEquals(1, kit.runs(kit.rw(2), set));
+        assertEquals(1, kit.runs(kit.rw(2), "UPDATE t SET a = 1"));
+    }
+
+    /**
      * r6 m3: after another statement's failover and failback replaced the leg a CALL ran on, its
      * results answer as core's do after core reconnects (measured on the sandbox): the count the
      * statement holds, no result set, an empty keys result, no more results. Its plan fails, as

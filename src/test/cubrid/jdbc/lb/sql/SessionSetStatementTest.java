@@ -306,6 +306,32 @@ public class SessionSetStatementTest {
                 replayed("SELECT 'It\\'s' FROM t; SET TIMEZONE 'Asia\\/Seoul'"));
     }
 
+    /**
+     * r7 m3: a parameter whose value a backslash escapes is replayed as written, which the server
+     * read: unescaping only the doubled quotes and quoting the value again made it {@code \''}, a
+     * syntax error, and a write leg that replays it could not open. Its other pairs, read as the
+     * server reads the list, keep their own keys.
+     */
+    @Test
+    public void aParameterWithABackslashIsReplayedAsWritten() {
+        assertEquals(
+                Arrays.asList("SET SYSTEM PARAMETERS 'timezone=\\'Asia/Seoul\\''"),
+                replayed("SET SYSTEM PARAMETERS 'timezone=\\'Asia/Seoul\\''"));
+        final SessionSetStatement s =
+                SessionSetStatement.parse(
+                        "SET SYSTEM PARAMETERS 'timezone=\\'Asia Seoul\\'; default_week_format=3'");
+        assertEquals(
+                "SET SYSTEM PARAMETERS 'timezone=\\'Asia Seoul\\''",
+                s.getReplay().get(SessionSetStatement.TIMEZONE_KEY));
+        assertEquals(
+                "SET SYSTEM PARAMETERS 'default_week_format=3'",
+                s.getReplay().get("PARAM:DEFAULT_WEEK_FORMAT"));
+        // Quoted again, a '"' in the value would take a backslash the server may read as an escape.
+        assertEquals(
+                Arrays.asList("SET SYSTEM PARAMETERS 'intl_date_lang=''a \"b'''"),
+                replayed("SET SYSTEM PARAMETERS 'intl_date_lang=''a \"b'''"));
+    }
+
     /** The engine reads '@' as a token of its own: white space or a comment may follow it. */
     @Test
     public void aVariableNameAfterSpaceOrCommentIsSeen() {

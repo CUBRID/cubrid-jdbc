@@ -103,6 +103,16 @@ public class SqlFactsTest {
         assertNotSame(SqlFacts.of(sql), SqlFacts.of(sql));
     }
 
+    /**
+     * r6 m7: a login's password stays with the connection that replays it, not JVM-wide after it
+     * closes.
+     */
+    @Test
+    public void aTextNamingACredentialIsNotKept() {
+        final String sql = "CALL login('app', 's3cret') ON CLASS db_user";
+        assertNotSame(SqlFacts.of(sql), SqlFacts.of(sql));
+    }
+
     /** One object serves every connection, so no reader may change what it holds. */
     @Test
     public void sharedSetsCannotBeChanged() {

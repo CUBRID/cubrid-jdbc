@@ -38,10 +38,14 @@ import java.util.concurrent.atomic.AtomicInteger;
  * classification cache and {@link SqlFacts}, so the eviction rule is written once.
  *
  * <p>Eviction rotates two generations instead of wiping the cache. New entries go into the
- * <em>hot</em> generation; when it reaches {@code maxEntries} it becomes <em>cold</em> and an empty
- * hot generation takes over. Lookups try hot, then cold, and a cold hit is promoted back to hot, so
- * a frequently used entry survives rotations. Each rotation drops at most one generation, and the
- * cache holds roughly {@code 2 * maxEntries} entries at most.
+ * <em>hot</em> generation; when it reaches {@code maxEntries} or {@code GENERATION_CHARS} it
+ * becomes <em>cold</em> and an empty hot generation takes over. Lookups try hot, then cold, and a
+ * cold hit is promoted back to hot, so a frequently used entry survives rotations. Each rotation
+ * drops at most one generation, and the cache holds roughly two generations at most.
+ *
+ * <p>A text naming a login or a password is worked out each time and never kept: its credential
+ * would outlive the connection on this JVM-wide heap (core keeps a statement's text no longer than
+ * the statement and its connection).
  *
  * <p>The hot fill level is an {@link AtomicInteger}, so a miss needs no {@code size()} scan of the
  * map. Under concurrency the count is approximate: it only decides when to rotate, never what a
@@ -61,9 +65,13 @@ final class SqlTextCache<V> {
     // so keeping distinct bulk INSERTs would hold megabytes of SQL each. One scan costs little next
     // to sending that much.
     private static final int MAX_CACHED_SQL_LENGTH = 4096;
+    // The text one generation holds, whatever its count: distinct literal SQL filled 8192 entries
+    // of up to 4096 characters each.
+    private static final int GENERATION_CHARS = 500000;
     private final int maxEntries;
     private final int initialCapacity;
     private final AtomicInteger hotCount = new AtomicInteger();
+    private final AtomicInteger hotChars = new AtomicInteger();
     private volatile ConcurrentHashMap<String, V> hot;
     private volatile ConcurrentHashMap<String, V> cold;
 
@@ -103,23 +111,46 @@ final class SqlTextCache<V> {
         }
 
         V computed = source.of(sql);
-        store(sql, computed);
+        if (!namesACredential(sql)) {
+            store(sql, computed);
+        }
 
         return computed;
     }
 
     private void store(final String sql, final V value) {
-        if (hot.putIfAbsent(sql, value) == null && hotCount.incrementAndGet() > maxEntries) {
+        if (hot.putIfAbsent(sql, value) == null
+                && (hotCount.incrementAndGet() > maxEntries
+                        || hotChars.addAndGet(sql.length()) > GENERATION_CHARS)) {
             rotate();
         }
     }
 
     private synchronized void rotate() {
-        if (hotCount.get() <= maxEntries) {
+        if (hotCount.get() <= maxEntries && hotChars.get() <= GENERATION_CHARS) {
             return; // another thread already rotated
         }
         cold = hot;
         hot = new ConcurrentHashMap<String, V>(initialCapacity);
         hotCount.set(0);
+        hotChars.set(0);
+    }
+
+    /**
+     * Whether {@code sql} holds the word login or password in any case: {@code CALL login(..)},
+     * {@code CREATE USER .. PASSWORD ..}, {@code ALTER USER .. PASSWORD ..}. A column of that name
+     * is only read each time.
+     */
+    private static boolean namesACredential(final String sql) {
+        return holdsIgnoreCase(sql, "login") || holdsIgnoreCase(sql, "password");
+    }
+
+    private static boolean holdsIgnoreCase(final String sql, final String word) {
+        for (int i = 0, last = sql.length() - word.length(); i <= last; i++) {
+            if (sql.regionMatches(true, i, word, 0, word.length())) {
+                return true;
+            }
+        }
+        return false;
     }
 }

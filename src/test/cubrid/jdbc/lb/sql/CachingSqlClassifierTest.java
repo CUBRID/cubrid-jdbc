@@ -78,6 +78,48 @@ public class CachingSqlClassifierTest {
         assertEquals(2, delegate.count);
     }
 
+    /**
+     * r6 m7: a text naming a login or a password is classified each time. The cache is JVM-wide,
+     * and a password it kept outlived the connection that sent it.
+     */
+    @Test
+    public void aTextNamingACredentialIsNotKept() {
+        for (String sql :
+                new String[] {
+                    "CALL login('u', 'pw') ON CLASS db_user",
+                    "CREATE USER u PASSWORD 'pw'",
+                    "alter user u password 'pw'"
+                }) {
+            CountingClassifier delegate = new CountingClassifier();
+            CachingSqlClassifier cache = new CachingSqlClassifier(delegate, 8192);
+            cache.classify(sql);
+            cache.classify(sql);
+            assertEquals(sql, 2, delegate.count);
+        }
+    }
+
+    /**
+     * r6 m7: a generation also rotates on the characters it holds, so distinct literal SQL keeps
+     * about a million characters at most instead of 8192 texts of up to 4096 each per generation.
+     */
+    @Test
+    public void aGenerationRotatesOnTheCharactersItHolds() {
+        StringBuilder pad = new StringBuilder();
+        while (pad.length() < 3990) {
+            pad.append('x');
+        }
+        CountingClassifier delegate = new CountingClassifier();
+        CachingSqlClassifier cache = new CachingSqlClassifier(delegate, 8192);
+        for (int i = 0; i < 300; i++) {
+            cache.classify("SELECT '" + pad + "', " + i);
+        }
+        assertEquals(300, delegate.count);
+
+        cache.classify("SELECT '" + pad + "', 0");
+
+        assertEquals("rotated out by characters, not by count", 301, delegate.count);
+    }
+
     @Test
     public void entrySurvivesOneRotationWithoutFullClear() {
         // maxEntries=2: A,B fill the hot generation; C overflows and rotates {A,B,C} to cold.

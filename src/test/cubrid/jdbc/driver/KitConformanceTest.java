@@ -171,6 +171,25 @@ public class KitConformanceTest {
     }
 
     /**
+     * A setter refuses an index outside the placeholders the server counted at the prepare, as
+     * core's {@code UStatement.bindValue} does: a {@code ?} in a literal or a comment is not one.
+     */
+    @Test
+    public void aSetterOutsideThePlaceholdersFailsAsCores() throws SQLException {
+        final PreparedStatement ps =
+                open().prepareStatement("SELECT a /* ? */ FROM t WHERE a = ? AND b = '?'");
+        ps.setInt(1, 1);
+        for (int outside : new int[] {0, 2}) {
+            try {
+                ps.setInt(outside, 1);
+                fail("index " + outside + " is outside the one placeholder");
+            } catch (SQLException e) {
+                assertEquals(CUBRIDJDBCErrorCode.invalid_index, e.getErrorCode());
+            }
+        }
+    }
+
+    /**
      * Core's commit loop runs unchanged: the statement after a removed PreparedStatement is
      * skipped.
      */

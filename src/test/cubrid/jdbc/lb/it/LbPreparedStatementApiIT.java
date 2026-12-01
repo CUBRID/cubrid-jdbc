@@ -453,12 +453,14 @@ public final class LbPreparedStatementApiIT {
                     (LBPreparedStatement)
                             connection.prepareStatement(
                                     "INSERT INTO " + tableName + " (id, v) VALUES (?, ?)");
-            mismatch.setInt(3, 99);
             try {
-                mismatch.executeUpdate();
-                throw new AssertionError("Expected parameter mismatch SQLException");
+                // Prepared on the write leg, so core's setter checks the index, as on classic.
+                mismatch.setInt(3, 99);
+                throw new AssertionError("Expected core's invalid_index SQLException");
             } catch (java.sql.SQLException expected) {
-                assertTrue(expected.getMessage().contains("Parameter mismatch"));
+                assertEquals(
+                        cubrid.jdbc.driver.CUBRIDJDBCErrorCode.invalid_index,
+                        expected.getErrorCode());
             } finally {
                 mismatch.close();
             }

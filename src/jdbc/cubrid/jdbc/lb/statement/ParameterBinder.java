@@ -720,10 +720,6 @@ final class ParameterBinder {
         return operations.size();
     }
 
-    int getMaxParameterIndex() {
-        return operations.maxParameterIndex();
-    }
-
     ParameterBinder snapshot() {
         ParameterBinder result = new ParameterBinder();
         result.operations.addAllFrom(operations);
@@ -1513,17 +1509,6 @@ final class ParameterBinder {
 
         int size() {
             return byIndex.size();
-        }
-
-        int maxParameterIndex() {
-            int result = 0;
-            for (ParameterOperation operation : byIndex.values()) {
-                if (operation.parameterIndex > result) {
-                    result = operation.parameterIndex;
-                }
-            }
-
-            return result;
         }
 
         void replayTo(final PreparedStatement target) throws SQLException {

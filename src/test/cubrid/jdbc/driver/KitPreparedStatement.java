@@ -40,13 +40,15 @@ import java.util.TreeMap;
 /**
  * A core {@link CUBRIDPreparedStatement} prepared on the kit server. Identity, closing and settings
  * stay core's; executing, binding (core binds into the server statement it lacks), batching and
- * results are replaced. Core's parameter-count checks are not modeled.
+ * results are replaced. A setter refuses an index outside the placeholders, as core's does with the
+ * count the server returned at the prepare (-21115); whether every one is bound is not modeled.
  */
 public class KitPreparedStatement extends CUBRIDPreparedStatement {
     private final KitExec exec;
     private final String sql;
     private final int hold;
     private final Map<Integer, Object> binds = new TreeMap<Integer, Object>();
+    private final int parameters;
     private int batched;
 
     KitPreparedStatement(
@@ -60,10 +62,35 @@ public class KitPreparedStatement extends CUBRIDPreparedStatement {
         this.sql = sql;
         this.hold = hold;
         this.exec = new KitExec(c, this);
+        this.parameters = placeholders(sql);
         final int code = c.kitU().send("PREPARE " + sql);
         if (code != 0) {
             throw new CUBRIDException(KitUConnection.error(code));
         }
+    }
+
+    /** The {@code ?} the server counts: outside string literals, quoted names and comments. */
+    static int placeholders(final String sql) {
+        int n = 0;
+        for (int i = 0; i < sql.length(); i++) {
+            final char c = sql.charAt(i);
+            if (c == '\'' || c == '"' || c == '`') {
+                final int close = sql.indexOf(c, i + 1);
+                i = close < 0 ? sql.length() : close;
+            } else if (c == '[') {
+                final int close = sql.indexOf(']', i + 1);
+                i = close < 0 ? sql.length() : close;
+            } else if (sql.startsWith("--", i) || sql.startsWith("//", i)) {
+                final int end = sql.indexOf('\n', i);
+                i = end < 0 ? sql.length() : end;
+            } else if (sql.startsWith("/*", i)) {
+                final int end = sql.indexOf("*/", i + 2);
+                i = end < 0 ? sql.length() : end + 1;
+            } else if (c == '?') {
+                n++;
+            }
+        }
+        return n;
     }
 
     @Override
@@ -140,6 +167,9 @@ public class KitPreparedStatement extends CUBRIDPreparedStatement {
 
     private void bind(final int index, final Object x) throws SQLException {
         getMaxRows();
+        if (index < 1 || index > parameters) {
+            throw con.createCUBRIDException(CUBRIDJDBCErrorCode.invalid_index, null);
+        }
         binds.put(Integer.valueOf(index), x);
     }
 

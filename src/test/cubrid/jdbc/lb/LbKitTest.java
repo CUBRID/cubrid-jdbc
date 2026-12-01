@@ -35,6 +35,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+import cubrid.jdbc.driver.CUBRIDJDBCErrorCode;
 import cubrid.jdbc.driver.KitServer;
 import java.sql.CallableStatement;
 import java.sql.Connection;
@@ -196,6 +197,36 @@ public class LbKitTest {
         assertEquals(1, kit.runs(kit.rw(2), "UPDATE t SET a = 1"));
         for (KitServer.Request r : kit.server.requests()) {
             assertTrue(r.toString(), r.what.indexOf("Pa__s1") < 0);
+        }
+    }
+
+    /**
+     * r7 m12: an index outside the placeholders fails with core's code. Prepared, the setter fails
+     * as core's does. With the prepare deferred (the read broker is down at prepareStatement) the
+     * setter has no statement to check on, so the check is the execution's (spec §15.5.6): it is
+     * core's, on the statement prepared then, not a copy that also counted a {@code ?} in a
+     * literal.
+     */
+    @Test
+    public void anIndexOutsideThePlaceholdersFailsWithCoresCode() throws Exception {
+        final Connection conn = kit.open("readWeight=slave:1");
+        final String sql = "SELECT a FROM t WHERE a = ? AND b = ?";
+        try {
+            conn.prepareStatement(sql).setInt(3, 3);
+            fail("prepared: the setter checks the index");
+        } catch (SQLException outside) {
+            assertEquals(CUBRIDJDBCErrorCode.invalid_index, outside.getErrorCode());
+        }
+
+        kit.server.fault(kit.ro(2), KitServer.Fault.REFUSE);
+        final PreparedStatement deferred = conn.prepareStatement(sql);
+        deferred.setInt(1, 1);
+        deferred.setInt(3, 3); // nothing to check on yet
+        try {
+            deferred.executeQuery();
+            fail("the execution checks the index");
+        } catch (SQLException outside) {
+            assertEquals(CUBRIDJDBCErrorCode.invalid_index, outside.getErrorCode());
         }
     }
 

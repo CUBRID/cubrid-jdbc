@@ -474,22 +474,6 @@ public class LBPreparedStatementExecutionTest {
         assertTrue(context.calls.contains("getMetaData"));
     }
 
-    @Test
-    public void assertParameterMismatchThrowsExplicitSQLException() throws Exception {
-        LBPreparedStatement statement =
-                (LBPreparedStatement) connection.prepareStatement("SELECT * FROM t WHERE id = ?");
-        statement.setInt(2, 5);
-        DelegationContext context = new DelegationContext();
-        statement.setPsProvider(context);
-        try {
-            statement.executeQuery();
-            fail("Expected SQLException");
-        } catch (SQLException ex) {
-            assertTrue(ex.getMessage().contains("Parameter mismatch"));
-            assertFalse(context.calls.contains("executeQuery"));
-        }
-    }
-
     /**
      * The physical statement is cached per endpoint and SQL, so it reaches replay still holding
      * what the previous execution bound. Replay re-applies only what the binder holds, so a

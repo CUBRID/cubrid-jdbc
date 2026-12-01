@@ -38,7 +38,6 @@ import cubrid.jdbc.lb.LbTestSettings;
 import cubrid.jdbc.lb.LoadBalanceConnection;
 import cubrid.jdbc.lb.route.Router.RouteTarget;
 import java.sql.PreparedStatement;
-import java.sql.SQLException;
 import org.junit.Before;
 import org.junit.Test;
 
@@ -107,23 +106,6 @@ public class PreparedChecklistTest {
         writeStatement.setPsProvider(writeProvider);
         writeStatement.executeUpdate();
         assertEquals(RouteTarget.TO_READ_WRITE, writeProvider.lastTarget);
-    }
-
-    @Test
-    public void assertChecklistParameterMismatchError() throws Exception {
-        LBPreparedStatementExecutionTest.DelegationContext provider =
-                new LBPreparedStatementExecutionTest.DelegationContext();
-        LBPreparedStatement statement =
-                (LBPreparedStatement) connection.prepareStatement("SELECT * FROM t WHERE id = ?");
-        statement.setInt(2, 1);
-        statement.setPsProvider(provider);
-        try {
-            statement.executeQuery();
-        } catch (SQLException ex) {
-            assertTrue(ex.getMessage().contains("Parameter mismatch"));
-            return;
-        }
-        throw new AssertionError("Expected parameter mismatch SQLException");
     }
 
     @Test

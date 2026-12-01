@@ -316,7 +316,6 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
 
     public void addBatch() throws SQLException {
         checkIsOpen();
-        validateParamCountCompat();
         checkAllBound();
         batchedBinders.add(parameterBinder.snapshot());
         // Core starts every batch row with no parameter bound.
@@ -1158,9 +1157,12 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
         return resolveRoute().getTarget();
     }
 
+    /**
+     * The physical statement with this statement's values. An index outside its placeholders is
+     * refused by core's setter there, as by the setter itself when it had a statement to check on
+     * (r7 m12).
+     */
     private PreparedStatement physicalPsWithParams(final RouteTarget target) throws SQLException {
-        validateParamCountCompat();
-
         PreparedStatement physicalStatement = physicalPsForTarget(target);
         // Physical statements are cached and keep old parameter values from previous executions.
         // Replay only re-applies parameters currently in the binder, so cleared parameters (via
@@ -1207,45 +1209,15 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
         return ps;
     }
 
-    private void validateParamCountCompat() throws SQLException {
-        int recordedMaxParameterIndex = parameterBinder.getMaxParameterIndex();
-        if (recordedMaxParameterIndex > sqlCaches.expectedParameterCount) {
-            throw LbExceptions.invalidValue(
-                    "Parameter mismatch: max index "
-                            + recordedMaxParameterIndex
-                            + " exceeds placeholder count "
-                            + sqlCaches.expectedParameterCount);
-        }
-    }
-
-    private static int countParamPlaceholders(final String value) {
-        if (value == null || value.length() == 0) {
-            return 0;
-        }
-
-        int result = 0;
-
-        for (int i = 0; i < value.length(); i++) {
-            if (value.charAt(i) == '?') {
-                result++;
-            }
-        }
-
-        return result;
-    }
-
     private static final class SqlCaches {
         final RoutedSql routed;
 
-        final int expectedParameterCount;
-
-        private SqlCaches(final RoutedSql routed, final int expectedParameterCount) {
+        private SqlCaches(final RoutedSql routed) {
             this.routed = routed;
-            this.expectedParameterCount = expectedParameterCount;
         }
 
         static SqlCaches compute(final String sql, final SqlClassifier classifier) {
-            return new SqlCaches(RoutedSql.of(sql, classifier), countParamPlaceholders(sql));
+            return new SqlCaches(RoutedSql.of(sql, classifier));
         }
     }
 

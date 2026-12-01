@@ -266,8 +266,14 @@ public final class UnreachableEndpoints {
         return !refused;
     }
 
-    /** A failure core's altHosts reconnect lists the host for: the broker cannot be reached. */
-    private static boolean isConnectionFailure(final SQLException ex) {
+    /**
+     * A failure core's altHosts reconnect lists the host for and moves on: the broker cannot be
+     * reached. Core stops at any other failure and reports it.
+     *
+     * @param ex the failure
+     * @return whether it is one
+     */
+    public static boolean isConnectionFailure(final SQLException ex) {
         return anyInChain(
                 ex,
                 new ChainTest() {

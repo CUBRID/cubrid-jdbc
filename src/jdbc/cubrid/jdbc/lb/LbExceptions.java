@@ -179,6 +179,29 @@ public final class LbExceptions {
                 null);
     }
 
+    /**
+     * Core's error when every host it tried failed to connect: -21013, with the connection info of
+     * the last host ({@code UClientSideConnection.reconnect}), whatever that host failed with.
+     *
+     * @param last the last host's own failure, from a connect to it alone
+     * @return that failure if it is -21013 already, or -21013 with its connection info
+     */
+    public static SQLException cannotConnect(final SQLException last) {
+        if (last.getErrorCode() == UErrorCode.ER_CONNECTION) {
+            return last;
+        }
+        final String message = last.getMessage() == null ? "" : last.getMessage();
+        int info = message.indexOf("[CAS INFO-");
+        if (info < 0) {
+            info = message.indexOf("[PROXY INFO-");
+        }
+        return new LbException(
+                UErrorCode.codeToMessage(UErrorCode.ER_CONNECTION)
+                        + (info < 0 ? "" : message.substring(info)),
+                UErrorCode.ER_CONNECTION,
+                null);
+    }
+
     public static CUBRIDException physicalNotBound(final String endpointId) {
         return withDetail(LbJDBCErrorCode.lb_physical_not_bound, "endpointId=" + endpointId, null);
     }

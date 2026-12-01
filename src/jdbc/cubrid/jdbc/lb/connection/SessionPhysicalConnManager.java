@@ -448,23 +448,52 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
      * listed: the write leg has no fallback, so skipping it would fail getConnection() undialed.
      */
     private BindResult openRwForBind(final List<Endpoint> rwOrder) throws SQLException {
+        final Map<String, SQLException> failures = new HashMap<String, SQLException>();
         try {
             return openFirstReachablePerGroup(
                     Collections.singletonList(rwOrder),
                     "RW",
                     Collections.<String>emptySet(),
                     0,
-                    true);
+                    true,
+                    failures);
         } catch (SQLException exhausted) {
             // Core reports the error of a broker it could not connect to, with altHosts or not.
             // The brokers tried go to the log.
             final Throwable cause = exhausted.getCause();
             if (LbExceptions.isBrokerGroupExhausted(exhausted) && cause instanceof SQLException) {
                 LbLog.warn(LOGGER, logContext, "LB BIND [RW]: " + exhausted.getMessage());
-                throw (SQLException) cause;
+                throw asCoreReports(rwOrder, failures, (SQLException) cause);
             }
             throw exhausted;
         }
+    }
+
+    /**
+     * What core reports when every host of its altHosts failed ({@code
+     * UClientSideConnection.reconnect}): the failure of the first host it would stop at, one that
+     * is no connect failure, or else -21013 with the last host's connection info. One host is
+     * core's single-host connect, which reports its own failure.
+     */
+    private static SQLException asCoreReports(
+            final List<Endpoint> order,
+            final Map<String, SQLException> failures,
+            final SQLException first) {
+        if (failures.size() < 2) {
+            return first;
+        }
+        SQLException last = null;
+        for (Endpoint each : order) {
+            final SQLException failure = failures.get(each.getId());
+            if (failure == null) {
+                continue;
+            }
+            if (!UnreachableEndpoints.isConnectionFailure(failure)) {
+                return failure;
+            }
+            last = failure;
+        }
+        return last == null ? first : LbExceptions.cannotConnect(last);
     }
 
     public synchronized void bindSessionWithReadTarget(
@@ -732,6 +761,19 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
             final int maxAttemptsPerGroup,
             final boolean dialHeldLast)
             throws SQLException {
+        return openFirstReachablePerGroup(
+                groups, groupLabel, excludeEndpointIds, maxAttemptsPerGroup, dialHeldLast, null);
+    }
+
+    /** As above, recording each failed dial by endpoint id in {@code failures} when given. */
+    private BindResult openFirstReachablePerGroup(
+            final List<List<Endpoint>> groups,
+            final String groupLabel,
+            final Set<String> excludeEndpointIds,
+            final int maxAttemptsPerGroup,
+            final boolean dialHeldLast,
+            final Map<String, SQLException> failures)
+            throws SQLException {
         checkNotReleased(); // before claiming any probe, which other sessions wait on
         SQLException firstFailure = null;
 
@@ -810,6 +852,9 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
                         throw ex;
                     }
                     noteDialFailure(ep, ex, groupLabel, "trying next candidate");
+                    if (failures != null) {
+                        failures.put(ep.getId(), ex);
+                    }
                     if (firstFailure == null) {
                         firstFailure = ex;
                     }

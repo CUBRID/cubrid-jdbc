@@ -196,6 +196,70 @@ public class JdbcBrokerConnectionManagerTest {
         UUnreachableHostList.getInstance().remove(rw2.getId());
     }
 
+    /**
+     * r7 (m13 follow-up): when every write broker fails to connect, core reports -21013 with the
+     * last host's connection info, whatever each failed with (a host that hung: -21024).
+     */
+    @Test
+    public void allRwBrokersFailingReportCoresErrorForTheLastHost() throws SQLException {
+        assertEquals(
+                "Cannot connect to a broker[CAS INFO-w2:2,0,0],[SESSION-0],[URL-u].",
+                bindFailure(UErrorCode.ER_TIMEOUT, UErrorCode.ER_TIMEOUT).getMessage());
+        assertEquals(
+                UErrorCode.ER_CONNECTION,
+                bindFailure(UErrorCode.ER_CONNECTION, UErrorCode.ER_TIMEOUT).getErrorCode());
+    }
+
+    /**
+     * r7 (m13 follow-up): core stops at a host that fails with no connect failure, an HA handshake
+     * rejection here, and reports it; LB tries the other write brokers and reports the same.
+     */
+    @Test
+    public void aWriteBrokerRejectingTheHandshakeIsWhatCoreReports() throws SQLException {
+        assertEquals(-1140, bindFailure(-1140, UErrorCode.ER_CONNECTION).getErrorCode());
+        assertEquals(-1140, bindFailure(UErrorCode.ER_CONNECTION, -1140).getErrorCode());
+    }
+
+    /** The bind failure when w1 and w2 fail to connect with {@code first} and {@code second}. */
+    private SQLException bindFailure(final int first, final int second) throws SQLException {
+        final Endpoint rw1 = new Endpoint("w1", 1);
+        final Endpoint rw2 = new Endpoint("w2", 2);
+        final Endpoint ro = new Endpoint("r", 3);
+        final EndpointTopology topo =
+                new EndpointTopology(
+                        java.util.Arrays.asList(rw1, rw2),
+                        java.util.Arrays.asList(ro),
+                        new ArrayList<Endpoint>());
+        final JdbcConnectionFactory factory =
+                new JdbcConnectionFactory() {
+                    public Connection getConnection(final String url, final Properties info)
+                            throws SQLException {
+                        final boolean w1 = url.contains(":w1:");
+                        throw new SQLException(
+                                UErrorCode.codeToMessage(w1 ? first : second)
+                                        + "[CAS INFO-"
+                                        + (w1 ? "w1:1" : "w2:2")
+                                        + ",0,0],[SESSION-0],[URL-u].",
+                                null,
+                                w1 ? first : second);
+                    }
+                };
+        final SessionPhysicalConnManager mgr =
+                ConnectionTestAccess.newSessionPhysicalConnManager(
+                        LOGICAL_URL, new Properties(), sessionConfigFailoverTopology(), factory);
+        try {
+            mgr.bindSessionWithReadTarget(rw1, ro, false, topo);
+            fail("Expected SQLException");
+            return null;
+        } catch (SQLException e) {
+            return e;
+        } finally {
+            mgr.releasePhysicalConnections();
+            UUnreachableHostList.getInstance().remove(rw1.getId());
+            UUnreachableHostList.getInstance().remove(rw2.getId());
+        }
+    }
+
     /** Core's reconnect() goes to the next host only when the broker is down, as here for w1. */
     @Test
     public void rwBindStopsAtABrokerThatRefusesTheSessionAsCoreDoes() throws SQLException {

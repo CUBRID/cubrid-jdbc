@@ -343,7 +343,7 @@ public abstract class UGetTypeConvertedValue {
     }
 
     /*
-     * A zero date that zeroDateTimeBehavior=convertToSkip shows as text cannot be a java.sql date
+     * A zero date that zeroDateTimeBehavior=convertToString shows as text cannot be a java.sql date
      * either: getDate, getTime and getTimestamp give ER_ILLEGAL_TIMESTAMP for it, as the default
      * behavior does.
      */

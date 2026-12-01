@@ -384,10 +384,13 @@ class UInputBuffer {
                         cal.getTimeInMillis(), year, month, day, hour, minute, second));
     }
 
-    /* convertToSkip: the value keeps its zero date and shows it as it is (UDateTimeFields.toSqlValue). */
+    /*
+     * convertToString: the value keeps its zero date and shows it as it is
+     * (UDateTimeFields.toSqlValue).
+     */
     private UDateTimeFields keepZeroDate(UDateTimeFields fields) {
         if (uconn.getZeroDateTimeBehavior()
-                .equals(UConnection.ZERO_DATETIME_BEHAVIOR_CONVERT_TO_SKIP)) {
+                .equals(UConnection.ZERO_DATETIME_BEHAVIOR_CONVERT_TO_STRING)) {
             fields.keepZeroDate();
         }
         return fields;

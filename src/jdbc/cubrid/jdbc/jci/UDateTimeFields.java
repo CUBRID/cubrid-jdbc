@@ -68,7 +68,7 @@ final class UDateTimeFields implements UDateTimeValue {
     private final int minute;
     private final int second;
     private final int millisecond;
-    /* zeroDateTimeBehavior=convertToSkip: a zero date shows as it is, not as the rounded value */
+    /* zeroDateTimeBehavior=convertToString: a zero date shows as it is, not as the rounded value */
     private boolean keepsZeroDate;
 
     private UDateTimeFields(
@@ -165,7 +165,7 @@ final class UDateTimeFields implements UDateTimeValue {
     /*
      * The zero date as text, in the form Timestamp.toString() and Date.toString() give a value:
      * "0000-00-00" for a DATE, "0000-00-00 hh:mm:ss.f" for the others. Null when this is no zero
-     * date kept by convertToSkip.
+     * date kept by convertToString.
      */
     String zeroDateText() {
         if (!keepsZeroDate || !isZeroDate()) {

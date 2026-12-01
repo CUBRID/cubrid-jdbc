@@ -43,11 +43,11 @@ import java.util.TimeZone;
 import org.junit.Test;
 
 /**
- * zeroDateTimeBehavior=convertToSkip (APIS-1143): a zero date shows as it is. getObject and
+ * zeroDateTimeBehavior=convertToString (APIS-1143): a zero date shows as it is. getObject and
  * getString give "0000-00-00" or "0000-00-00 hh:mm:ss.f", and getDate, getTime and getTimestamp
  * keep ER_ILLEGAL_TIMESTAMP because no java.sql value can hold it.
  */
-public class ZeroDateTimeSkipTest {
+public class ZeroDateTimeStringTest {
     private static final TimeZone SEOUL = TimeZone.getTimeZone("Asia/Seoul");
 
     private static UDateTimeFields kept(UDateTimeFields f) {
@@ -84,7 +84,7 @@ public class ZeroDateTimeSkipTest {
     @Test
     public void otherValuesAreUnchanged() {
         Object rounded = UDateTimeFields.ofDate(0, 0, 0, 0).toSqlValue();
-        assertTrue("without convertToSkip a zero date rounds", rounded instanceof Date);
+        assertTrue("without convertToString a zero date rounds", rounded instanceof Date);
 
         Object value = kept(UDateTimeFields.ofDate(86400000L, 1970, 1, 2)).toSqlValue();
         assertTrue("a date that is not zero stays a java.sql.Date", value instanceof Date);
@@ -107,11 +107,11 @@ public class ZeroDateTimeSkipTest {
     }
 
     @Test
-    public void propertyAcceptsConvertToSkip() throws SQLException {
+    public void propertyAcceptsConvertToString() throws SQLException {
         ConnectionProperties props = new ConnectionProperties();
-        props.setProperties("zeroDateTimeBehavior=convertToSkip");
+        props.setProperties("zeroDateTimeBehavior=convertToString");
         assertEquals(
-                UConnection.ZERO_DATETIME_BEHAVIOR_CONVERT_TO_SKIP,
+                UConnection.ZERO_DATETIME_BEHAVIOR_CONVERT_TO_STRING,
                 props.getZeroDateTimeBehavior());
     }
 

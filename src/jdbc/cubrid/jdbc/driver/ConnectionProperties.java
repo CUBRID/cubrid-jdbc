@@ -349,7 +349,7 @@ public class ConnectionProperties {
                 if (behavior.equals(UConnection.ZERO_DATETIME_BEHAVIOR_CONVERT_TO_NULL)
                         || behavior.equals(UConnection.ZERO_DATETIME_BEHAVIOR_EXCEPTION)
                         || behavior.equals(UConnection.ZERO_DATETIME_BEHAVIOR_ROUND)
-                        || behavior.equals(UConnection.ZERO_DATETIME_BEHAVIOR_CONVERT_TO_SKIP)) {
+                        || behavior.equals(UConnection.ZERO_DATETIME_BEHAVIOR_CONVERT_TO_STRING)) {
                     return true;
                 }
             }

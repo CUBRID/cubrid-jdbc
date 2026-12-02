@@ -106,6 +106,42 @@ public class CachingSqlClassifierTest {
         }
     }
 
+    /** r8 m1: the engine reads a quoted method name as the method, and hides its password too. */
+    @Test
+    public void aCredentialCallWithAQuotedNameIsNotKept() {
+        for (String sql :
+                new String[] {
+                    "CALL \"login\"('u', 'pw') ON CLASS db_user",
+                    "CALL [add_user]('fred', 's3cret') ON CLASS db_user",
+                    "CALL `set_password`('s3cret') ON CLASS db_user",
+                    "{call dba.\"login\"(?, ?)}"
+                }) {
+            CountingClassifier delegate = new CountingClassifier();
+            CachingSqlClassifier cache = new CachingSqlClassifier(delegate, 8192);
+            cache.classify(sql);
+            cache.classify(sql);
+            assertEquals(sql, 2, delegate.count);
+        }
+    }
+
+    /** r8 m1: a literal in a text that names a password or a login may be one. */
+    @Test
+    public void aLiteralBesideACredentialWordIsNotKept() {
+        for (String sql :
+                new String[] {
+                    "UPDATE accounts SET password = 's3cret' WHERE id = 1",
+                    "INSERT INTO accounts (id, password) VALUES (1, 's3cret')",
+                    "UPDATE accounts SET password = \"s3cret\" WHERE id = 1",
+                    "SELECT id FROM accounts WHERE last_login < '2026-01-01'"
+                }) {
+            CountingClassifier delegate = new CountingClassifier();
+            CachingSqlClassifier cache = new CachingSqlClassifier(delegate, 8192);
+            cache.classify(sql);
+            cache.classify(sql);
+            assertEquals(sql, 2, delegate.count);
+        }
+    }
+
     /** r7 m6: a word that only looks like a credential is kept, as any other text is. */
     @Test
     public void aTextOnlyNamingACredentialsColumnIsKept() {

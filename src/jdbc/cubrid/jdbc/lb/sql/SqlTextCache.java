@@ -137,12 +137,18 @@ final class SqlTextCache<V> {
     }
 
     /**
-     * Whether {@code sql} may hold a password, in the forms the engine hides from its logs
-     * (hide_password.cpp): a call of add_user, set_password or login, and CREATE or ALTER USER or
-     * SERVER; and in a DBLINK connection string ({@code 'host:port:db:user:password:'}). Words in
-     * literals and comments count too. A column named after one is kept (r7 m6).
+     * Whether {@code sql} may hold a password: a literal beside the word password or login (r8 m1);
+     * a call of add_user, set_password or login, its name quoted or not, or CREATE or ALTER USER or
+     * SERVER, the forms the engine hides from its logs (hide_password.cpp); or a DBLINK connection
+     * string ({@code 'host:port:db:user:password:'}). A credential column read with no literal is
+     * kept (r7 m6).
      */
     private static boolean namesACredential(final String sql) {
+        // Either quote, as hide_password reads a literal: '"' is one where ansi_quotes is off.
+        if ((sql.indexOf('\'') >= 0 || sql.indexOf('"') >= 0)
+                && (holdsIgnoreCase(sql, "password") || holdsIgnoreCase(sql, "login"))) {
+            return true;
+        }
         final int len = sql.length();
         for (int start = 0; start < len; start++) {
             if (!isWordChar(sql.charAt(start)) || start > 0 && isWordChar(sql.charAt(start - 1))) {
@@ -152,7 +158,10 @@ final class SqlTextCache<V> {
             while (end < len && isWordChar(sql.charAt(end))) {
                 end++;
             }
-            final int next = SqlLexer.skipWhitespaceAndComments(sql, end);
+            // "add_user"(, [add_user](, `add_user`(: the engine calls the method the quotes name.
+            final boolean quoted =
+                    start > 0 && end < len && closes(sql.charAt(start - 1), sql.charAt(end));
+            final int next = SqlLexer.skipWhitespaceAndComments(sql, quoted ? end + 1 : end);
             final boolean call = next < len && sql.charAt(next) == '(';
             if (call && (is(sql, start, end, "add_user") || is(sql, start, end, "login"))
                     || call && sql.regionMatches(true, start, "set_password", 0, 12)
@@ -180,6 +189,22 @@ final class SqlTextCache<V> {
             }
         }
         return colons >= 4;
+    }
+
+    private static boolean holdsIgnoreCase(final String sql, final String word) {
+        for (int i = 0, last = sql.length() - word.length(); i <= last; i++) {
+            if (sql.regionMatches(true, i, word, 0, word.length())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The delimiters of a quoted identifier, as the engine's lexer pairs them. */
+    private static boolean closes(final char open, final char close) {
+        return open == '"' && close == '"'
+                || open == '[' && close == ']'
+                || open == '`' && close == '`';
     }
 
     private static boolean isWordChar(final char c) {

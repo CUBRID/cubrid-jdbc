@@ -47,8 +47,8 @@ import org.junit.Test;
 /**
  * zeroDateTimeBehavior=convertToString (APIS-1143): a zero date shows as it is. getObject and
  * getString give "0000-00-00" or "0000-00-00 hh:mm:ss.f", and getDate, getTime and getTimestamp
- * keep ER_ILLEGAL_TIMESTAMP because no java.sql value can hold it. A DATE or TIMESTAMP collection
- * with a zero date is an Object[] that holds the dates and the text.
+ * keep ER_ILLEGAL_TIMESTAMP because no java.sql value can hold it, nor any java.time value. A DATE
+ * or TIMESTAMP collection with a zero date is an Object[] that holds the dates and the text.
  */
 public class ZeroDateTimeStringTest {
     private static final TimeZone SEOUL = TimeZone.getTimeZone("Asia/Seoul");
@@ -107,6 +107,30 @@ public class ZeroDateTimeStringTest {
 
         assertEquals("2020-01-02", UGetTypeConvertedValue.getDate("2020-01-02").toString());
         assertEquals("0000-00-00", UGetTypeConvertedValue.getString("0000-00-00"));
+    }
+
+    @Test
+    public void javaTimeRefusesTheZeroDate() throws UJciException {
+        UDateTimeFields date = kept(UDateTimeFields.ofDate(0, 0, 0, 0));
+        UDateTimeFields datetime = kept(UDateTimeFields.ofDatetime(0, 0, 0, 0, 12, 34, 56, 0));
+        UDateTimeFields timestamp = kept(UDateTimeFields.ofTimestamp(0, 0, 0, 0, 0, 0, 0));
+
+        expectIllegalTimestamp(date::toLocalDate);
+        expectIllegalTimestamp(datetime::toLocalDate);
+        expectIllegalTimestamp(datetime::toLocalTime);
+        expectIllegalTimestamp(datetime::toLocalDateTime);
+        expectIllegalTimestamp(timestamp::toLocalDateTime);
+        expectIllegalTimestamp(datetime.atTimezone("Asia/Seoul KST")::toOffsetDateTime);
+
+        /* without convertToString the zero date still rounds, and other values convert */
+        assertEquals("0001-01-01", UDateTimeFields.ofDate(0, 0, 0, 0).toLocalDate().toString());
+        assertEquals(
+                "1970-01-01T00:00",
+                UDateTimeFields.ofTimestamp(0, 0, 0, 0, 0, 0, 0).toLocalDateTime().toString());
+        assertEquals(
+                "2020-01-02", kept(UDateTimeFields.ofDate(0, 2020, 1, 2)).toLocalDate().toString());
+        assertEquals(
+                "12:34:56", kept(UDateTimeFields.ofTime(0, 12, 34, 56)).toLocalTime().toString());
     }
 
     @Test

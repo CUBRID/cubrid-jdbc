@@ -289,10 +289,22 @@ final class UDateTimeFields implements UDateTimeValue {
         return type == UUType.U_TYPE_TIMESTAMP ? ROUNDED_TIMESTAMP : ROUNDED_DATETIME;
     }
 
+    /*
+     * A zero date kept by convertToString has no java.time value either: it is refused, as getDate,
+     * getTime and getTimestamp refuse it, instead of giving the rounded value of a stored date that
+     * the application asked not to round.
+     */
+    private void refuseKeptZeroDate() throws UJciException {
+        if (keepsZeroDate && isZeroDate()) {
+            throw new UJciException(UErrorCode.ER_ILLEGAL_TIMESTAMP);
+        }
+    }
+
     LocalDate toLocalDate() throws UJciException {
         if (!hasDate()) {
             throw new UJciException(UErrorCode.ER_TYPE_CONVERSION);
         }
+        refuseKeptZeroDate();
         return isZeroDate() ? roundedZeroDate().toLocalDate() : LocalDate.of(year, month, day);
     }
 
@@ -300,6 +312,7 @@ final class UDateTimeFields implements UDateTimeValue {
         if (!hasTime()) {
             throw new UJciException(UErrorCode.ER_TYPE_CONVERSION);
         }
+        refuseKeptZeroDate();
         return isZeroDate()
                 ? roundedZeroDate().toLocalTime()
                 : LocalTime.of(hour, minute, second, millisecond * NANOS_PER_MILLI);
@@ -309,6 +322,7 @@ final class UDateTimeFields implements UDateTimeValue {
         if (!hasDate()) {
             return LocalDateTime.of(TIME_BASE_DATE, toLocalTime());
         }
+        refuseKeptZeroDate();
         if (isZeroDate()) {
             return roundedZeroDate();
         }

@@ -159,6 +159,10 @@ class CUBRIDArray {
         } else if (obj instanceof byte[][]) {
             for (int i = 0; i < obj.length; i++)
                 if (obj[i] != null) obj[i] = ((byte[]) obj[i]).clone();
+        } else {
+            /* an Object[]: also a DATE or TIMESTAMP collection with a zero date (see setElement) */
+            for (int i = 0; i < obj.length; i++)
+                if (obj[i] instanceof java.util.Date) obj[i] = ((java.util.Date) obj[i]).clone();
         }
 
         return obj;
@@ -173,6 +177,17 @@ class CUBRIDArray {
     }
 
     synchronized void setElement(int index, Object data) {
+        if (data != null && !internalArray.getClass().getComponentType().isInstance(data)) {
+            /*
+             * With zeroDateTimeBehavior=convertToString a zero date of a DATE or TIMESTAMP
+             * collection is a String, which a Date[] or a Timestamp[] cannot hold
+             * (ArrayStoreException): the array becomes an Object[] that holds the dates and the
+             * zero date text. A collection with no zero date keeps its typed array.
+             */
+            Object[] widened = new Object[internalArray.length];
+            System.arraycopy(internalArray, 0, widened, 0, internalArray.length);
+            internalArray = widened;
+        }
         internalArray[index] = data;
     }
 }

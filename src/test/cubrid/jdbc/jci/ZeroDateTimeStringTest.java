@@ -28,10 +28,11 @@
  *
  */
 
-
 package cubrid.jdbc.jci;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -39,13 +40,15 @@ import static org.junit.Assert.fail;
 import cubrid.jdbc.driver.ConnectionProperties;
 import java.sql.Date;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.util.TimeZone;
 import org.junit.Test;
 
 /**
  * zeroDateTimeBehavior=convertToString (APIS-1143): a zero date shows as it is. getObject and
  * getString give "0000-00-00" or "0000-00-00 hh:mm:ss.f", and getDate, getTime and getTimestamp
- * keep ER_ILLEGAL_TIMESTAMP because no java.sql value can hold it.
+ * keep ER_ILLEGAL_TIMESTAMP because no java.sql value can hold it. A DATE or TIMESTAMP collection
+ * with a zero date is an Object[] that holds the dates and the text.
  */
 public class ZeroDateTimeStringTest {
     private static final TimeZone SEOUL = TimeZone.getTimeZone("Asia/Seoul");
@@ -104,6 +107,31 @@ public class ZeroDateTimeStringTest {
 
         assertEquals("2020-01-02", UGetTypeConvertedValue.getDate("2020-01-02").toString());
         assertEquals("0000-00-00", UGetTypeConvertedValue.getString("0000-00-00"));
+    }
+
+    @Test
+    public void dateCollectionHoldsTheZeroDate() throws UJciException {
+        Date date = new Date(86400000L);
+        Timestamp ts = new Timestamp(0L);
+
+        CUBRIDArray dates = new CUBRIDArray(UUType.U_TYPE_DATE, 3);
+        dates.setElement(0, date);
+        dates.setElement(1, kept(UDateTimeFields.ofDate(0, 0, 0, 0)).toSqlValue());
+        dates.setElement(2, null);
+        Object[] read = (Object[]) dates.getArrayClone();
+        assertArrayEquals(new Object[] {date, "0000-00-00", null}, read);
+        assertNotSame("a date of the array is a copy", date, read[0]);
+
+        CUBRIDArray timestamps = new CUBRIDArray(UUType.U_TYPE_DATETIME, 2);
+        timestamps.setElement(0, "0000-00-00 00:00:00.0");
+        timestamps.setElement(1, ts);
+        assertArrayEquals(
+                new Object[] {"0000-00-00 00:00:00.0", ts}, (Object[]) timestamps.getArrayClone());
+
+        /* with no zero date the array keeps its type */
+        CUBRIDArray plain = new CUBRIDArray(UUType.U_TYPE_DATE, 1);
+        plain.setElement(0, date);
+        assertTrue(plain.getArrayClone() instanceof Date[]);
     }
 
     @Test

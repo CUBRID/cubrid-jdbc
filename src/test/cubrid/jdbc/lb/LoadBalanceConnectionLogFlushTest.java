@@ -68,11 +68,14 @@ public class LoadBalanceConnectionLogFlushTest {
 
     private Logger lbLogger;
     private CapturingHandler captured;
+    // Connections other tests left open, set aside so the count can reach zero here and given back
+    // after: their finalize() takes each off the count, which left at zero went below it.
+    private int othersLive;
 
     @Before
     public void setUp() throws Exception {
         LbLogDedup.drain();
-        zeroLiveConnections();
+        othersLive = LbTestAccess.liveConnections().getAndSet(0);
         lbLogger = Logger.getLogger("cubrid.jdbc.lb");
         lbLogger.setLevel(Level.ALL);
         lbLogger.setUseParentHandlers(false);
@@ -86,6 +89,7 @@ public class LoadBalanceConnectionLogFlushTest {
         lbLogger.setLevel(null);
         lbLogger.setUseParentHandlers(true);
         LbLogDedup.drain();
+        LbTestAccess.liveConnections().addAndGet(othersLive);
     }
 
     /**
@@ -221,11 +225,6 @@ public class LoadBalanceConnectionLogFlushTest {
         for (int i = 0; i < 3; i++) {
             LogTestAccess.warn(LB, "conn#" + i, key, "LB FAILBACK [RO]: " + key, 100L);
         }
-    }
-
-    /** Other tests leave connections open, which would keep the count above zero. */
-    private static void zeroLiveConnections() throws Exception {
-        LbTestAccess.liveConnections().set(0);
     }
 
     private static LoadBalanceConnection open() throws SQLException {

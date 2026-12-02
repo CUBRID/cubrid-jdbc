@@ -79,6 +79,9 @@ public class LbDistLogTest {
 
     @Before
     public void setUp() {
+        // Held above zero: a connection another test left open, closed by finalize() during a
+        // test here, would otherwise be the last close and write a (final) record into it.
+        LbTestAccess.liveConnections().incrementAndGet();
         MetricsTestAccess.clearForTests();
         ReportTestAccess.resetDistLog();
         lbLogger = Logger.getLogger("cubrid.jdbc.lb");
@@ -95,6 +98,7 @@ public class LbDistLogTest {
         lbLogger.setUseParentHandlers(true);
         ReportTestAccess.resetDistLog();
         MetricsTestAccess.clearForTests();
+        LbTestAccess.liveConnections().decrementAndGet();
     }
 
     @Test
@@ -341,7 +345,7 @@ public class LbDistLogTest {
             if (next != null) {
                 next.close();
             }
-            liveConnections.set(others);
+            liveConnections.addAndGet(others); // what finalize() took off meanwhile stays off
         }
     }
 

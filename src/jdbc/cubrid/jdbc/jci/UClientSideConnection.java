@@ -184,9 +184,10 @@ public class UClientSideConnection extends UConnection {
         super.checkReconnect();
 
         if (getCASInfoStatus() == CAS_INFO_STATUS_INACTIVE && check_cas() == false) {
-            /* A network timeout in check_cas() closed the connection; do not reconnect. */
+            /* A network timeout or abort() closed the connection; do not reconnect. */
             if (isClosed) {
-                throw createJciException(UErrorCode.ER_NETWORK_TIMEOUT);
+                throw createJciException(
+                        aborted ? UErrorCode.ER_IS_CLOSED : UErrorCode.ER_NETWORK_TIMEOUT);
             }
             clientSocketClose();
         }
@@ -300,6 +301,13 @@ public class UClientSideConnection extends UConnection {
         client.setSoTimeout(socketTimeout(getNetworkTimeout()));
         needReconnection = false;
         isClosed = false;
+        /* After isClosed = false, not before: then either this sees aborted, or abort() sees the
+         * new client and closes it. */
+        if (aborted) {
+            clientSocketClose();
+            isClosed = true;
+            throw createJciException(UErrorCode.ER_IS_CLOSED);
+        }
 
         int isolationLevel = currentIsolationLevel();
         if (isolationLevel != CUBRIDIsolationLevel.TRAN_UNKNOWN_ISOLATION)

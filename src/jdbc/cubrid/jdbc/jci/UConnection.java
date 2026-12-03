@@ -238,7 +238,7 @@ public abstract class UConnection {
     protected ConnectionProperties connectionProperties = new ConnectionProperties();
     protected CUBRIDConnection cubridcon;
 
-    protected Socket client;
+    protected volatile Socket client;
     protected UTimedDataInputStream input;
     protected DataOutputStream output;
     protected UOutputBuffer outBuffer;
@@ -262,6 +262,8 @@ public abstract class UConnection {
     private boolean isAutoCommitBySelf = false;
 
     protected volatile boolean isClosed = false;
+    /* Unlike isClosed, which a reconnect clears, nothing clears this. */
+    volatile boolean aborted = false;
 
     private int lastIsolationLevel;
     private int lastLockTimeout = LOCK_TIMEOUT_NOT_USED;
@@ -341,6 +343,29 @@ public abstract class UConnection {
         }
 
         closeInternal();
+    }
+
+    /**
+     * Closes the socket without this connection's lock, so a thread waiting for a reply fails at
+     * once. The connection does not reconnect afterwards.
+     */
+    public void abort() {
+        aborted = true;
+        isClosed = true;
+        Socket socket = client;
+        if (socket == null) {
+            return;
+        }
+        try {
+            socket.setSoLinger(true, 0);
+        } catch (IOException e) {
+            logException(e);
+        }
+        try {
+            socket.close();
+        } catch (IOException e) {
+            logException(e);
+        }
     }
 
     // UFunctionCode.END_TRANSACTION
@@ -1586,7 +1611,7 @@ public abstract class UConnection {
     }
 
     public boolean isClosed() {
-        return isClosed;
+        return isClosed || aborted;
     }
 
     public boolean isErrorCommunication(int error) {
@@ -1876,6 +1901,12 @@ public abstract class UConnection {
         deferred_close_handle.clear();
     }
 
+    private void failIfAborted() throws UJciException {
+        if (aborted) {
+            throw createJciException(UErrorCode.ER_IS_CLOSED);
+        }
+    }
+
     UInputBuffer send_recv_msg(boolean recv_result, int timeout) throws UJciException, IOException {
         byte prev_casinfo[] = casInfo;
         UInputBuffer inputBuffer;
@@ -1928,6 +1959,7 @@ public abstract class UConnection {
             return receive(headerTimeout);
         } catch (IOException e) {
             forgetStreamOpen();
+            failIfAborted();
             throw e;
         } catch (UJciException e) {
             if (e.getJciError() != UErrorCode.ER_DBMS) {
@@ -2012,6 +2044,7 @@ public abstract class UConnection {
     }
 
     protected void checkReconnect() throws IOException, UJciException {
+        failIfAborted();
         if (dbInfo == null) {
             dbInfo = createDBInfo(dbname, user, passwd, url);
         }

@@ -48,11 +48,13 @@ public final class SqlFacts {
     private static final SqlTextCache.Source<SqlFacts> NEW =
             new SqlTextCache.Source<SqlFacts>() {
                 public SqlFacts of(final String sql) {
-                    return new SqlFacts(sql);
+                    return new SqlFacts(sql, true);
                 }
             };
 
     private final String text;
+    private final boolean allStatements;
+    private volatile SqlFacts firstStatement;
     private volatile HintSet hints;
     private volatile SessionSetStatement sessionSet;
     private volatile Set<String> assignedVariables;
@@ -61,8 +63,9 @@ public final class SqlFacts {
     private volatile Boolean assignsUserVariable;
     private volatile Boolean preparesOrDropsAStatement;
 
-    private SqlFacts(final String text) {
+    private SqlFacts(final String text, final boolean allStatements) {
         this.text = text;
+        this.allStatements = allStatements;
     }
 
     /**
@@ -79,6 +82,27 @@ public final class SqlFacts {
         return text;
     }
 
+    /**
+     * The session facts of the first statement of the text: what {@code executeQuery}, {@code
+     * executeUpdate}, {@code executeInsert}, a batch entry and a CallableStatement run of a
+     * multi-statement string, as core's {@code executeCore(false)}, the CAS batch and a CALL's
+     * prepare do. {@link #of} is what {@code execute} runs. The hint and the routing facts stay the
+     * whole text's.
+     *
+     * @return those facts
+     */
+    public SqlFacts firstStatement() {
+        if (!allStatements) {
+            return this;
+        }
+        SqlFacts v = firstStatement;
+        if (v == null) {
+            v = new SqlFacts(text, false);
+            firstStatement = v;
+        }
+        return v;
+    }
+
     public HintSet hints() {
         HintSet v = hints;
         if (v == null) {
@@ -91,7 +115,7 @@ public final class SqlFacts {
     public SessionSetStatement sessionSet() {
         SessionSetStatement v = sessionSet;
         if (v == null) {
-            v = SessionSetStatement.parse(text);
+            v = SessionSetStatement.parse(text, allStatements);
             sessionSet = v;
         }
         return v;
@@ -105,7 +129,7 @@ public final class SqlFacts {
     public Set<String> assignedVariables() {
         Set<String> v = assignedVariables;
         if (v == null) {
-            v = Collections.unmodifiableSet(IntoVariables.assignedBy(text));
+            v = Collections.unmodifiableSet(IntoVariables.assignedBy(text, allStatements));
             assignedVariables = v;
         }
         return v;
@@ -119,7 +143,7 @@ public final class SqlFacts {
     public Set<String> droppedVariables() {
         Set<String> v = droppedVariables;
         if (v == null) {
-            v = Collections.unmodifiableSet(IntoVariables.droppedBy(text));
+            v = Collections.unmodifiableSet(IntoVariables.droppedBy(text, allStatements));
             droppedVariables = v;
         }
         return v;
@@ -133,7 +157,7 @@ public final class SqlFacts {
     public Set<String> assignedIfFailed() {
         Set<String> v = assignedIfFailed;
         if (v == null) {
-            v = Collections.unmodifiableSet(IntoVariables.assignedIfFailed(text));
+            v = Collections.unmodifiableSet(IntoVariables.assignedIfFailed(text, allStatements));
             assignedIfFailed = v;
         }
         return v;

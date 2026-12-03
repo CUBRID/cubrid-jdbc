@@ -34,7 +34,6 @@ import cubrid.jdbc.driver.CUBRIDConnection;
 import cubrid.jdbc.jci.UConnection;
 import cubrid.jdbc.lb.connection.EndpointConnManager;
 import cubrid.jdbc.lb.log.LbLog;
-import cubrid.jdbc.lb.route.Router;
 import cubrid.jdbc.lb.route.Router.RouteTarget;
 import cubrid.jdbc.lb.sql.SessionSetStatement;
 import cubrid.jdbc.lb.sql.SqlFacts;
@@ -220,28 +219,23 @@ final class SessionSets {
      * created on RW are remembered so reads naming them follow, until a {@code DROP VARIABLE}
      * removes them. Its leg is where a following {@code ROW_COUNT()} runs.
      *
-     * @param sql the statement as the application issued it
-     * @param ranOn the leg it ran on
-     */
-    void afterStatementSucceeded(final String sql, final RouteTarget ranOn) {
-        afterStatementSucceeded(sql, ranOn, null);
-    }
-
-    /**
-     * {@link #afterStatementSucceeded(String, Router.RouteTarget)} for a statement that took values
-     * from {@code ?}. A login or a lock timeout that did runs on the other legs with them, as one
-     * written out runs from its text.
+     * <p>Only what the call ran counts: {@code execute} runs every statement of a multi-statement
+     * string, any other call the first only ({@link SqlFacts#firstStatement}). A login or a lock
+     * timeout that took values from {@code ?} runs on the other legs with them, as one written out
+     * runs from its text.
      *
      * @param sql the statement as the application issued it
      * @param ranOn the leg it ran on
      * @param withValues the statement with the values of this run, or null when it kept none
+     * @param allStatements whether the call ran every statement of {@code sql}, or the first only
      */
     void afterStatementSucceeded(
             final String sql,
             final RouteTarget ranOn,
-            final LoadBalanceConnection.BoundRun withValues) {
+            final LoadBalanceConnection.BoundRun withValues,
+            final boolean allStatements) {
         sessionState.setLastStatementOnReadLeg(ranOn == RouteTarget.TO_READ_ONLY);
-        final SqlFacts facts = SqlFacts.of(sql);
+        final SqlFacts facts = ran(sql, allStatements);
         if (ranOn == RouteTarget.TO_READ_WRITE) {
             sessionState.addSessionVariables(facts.assignedVariables());
             sessionState.removeSessionVariables(facts.droppedVariables());
@@ -281,12 +275,14 @@ final class SessionSets {
      * Records what a statement that failed on RW may have changed. CUBRID keeps the SETs and
      * variables a multi-statement string made before the failing statement; which ones is not
      * known, so each setting the string touches keeps reads on RW until a later statement sets it
-     * again, and each variable it assigns is read on RW.
+     * again, and each variable it assigns is read on RW. A call that runs only the first statement
+     * changed nothing when it failed.
      *
      * @param sql the statement as the application issued it
+     * @param allStatements whether the call runs every statement of {@code sql}, or the first only
      */
-    void afterStatementFailed(final String sql) {
-        final SqlFacts facts = SqlFacts.of(sql);
+    void afterStatementFailed(final String sql, final boolean allStatements) {
+        final SqlFacts facts = ran(sql, allStatements);
         pinReads(
                 sql,
                 facts.sessionSet().getPinsIfFailed(),
@@ -301,7 +297,8 @@ final class SessionSets {
      * Records a batch the server answered with a {@link java.sql.BatchUpdateException}. Each entry
      * whose count is not {@link Statement#EXECUTE_FAILED} changed the session as it would have
      * alone, and is the statement a following {@code ROW_COUNT()} reports on; a batch in which
-     * every entry failed leaves that with the statement before it, as on core.
+     * every entry failed leaves that with the statement before it, as on core. The CAS runs the
+     * first statement of an entry.
      *
      * @param sqls the batch entries, in order
      * @param counts the update counts the server answered, possibly {@code null}
@@ -311,11 +308,16 @@ final class SessionSets {
         final int answered = counts == null ? 0 : Math.min(sqls.size(), counts.length);
         for (int i = 0; i < answered; i++) {
             if (counts[i] == Statement.EXECUTE_FAILED) {
-                afterStatementFailed(sqls.get(i));
+                afterStatementFailed(sqls.get(i), false);
             } else {
-                afterStatementSucceeded(sqls.get(i), ranOn);
+                afterStatementSucceeded(sqls.get(i), ranOn, null, false);
             }
         }
+    }
+
+    private static SqlFacts ran(final String sql, final boolean allStatements) {
+        final SqlFacts all = SqlFacts.of(sql);
+        return allStatements ? all : all.firstStatement();
     }
 
     private void replaySessionSet(final String sql, final Map<String, Replayed> replay) {

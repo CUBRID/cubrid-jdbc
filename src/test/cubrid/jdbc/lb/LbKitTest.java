@@ -231,12 +231,14 @@ public class LbKitTest {
     }
 
     /**
-     * r7 m3: on a server that reads backslash escapes, a parameter whose value a backslash escapes
-     * is replayed as written on the write leg a failover opens. Quoted again, the server refused
-     * the replay (-493), so no write leg could open and every write failed until close.
+     * r7 m3: a parameter whose value {@code \'} escapes was quoted again on the write leg a
+     * failover opens; the server refused that replay (-493), so no write leg could open and every
+     * write failed until close. Only a server with {@code no_backslash_escapes=no} reads that
+     * value, and a SET one reading of a backslash finds is not replayed (r9 C1, spec 15.3): the leg
+     * opens.
      */
     @Test
-    public void aParameterWithABackslashIsReplayedAsWrittenOnANewWriteLeg() throws Exception {
+    public void aParameterWithABackslashDoesNotKeepANewWriteLegFromOpening() throws Exception {
         final String set = "SET SYSTEM PARAMETERS 'timezone=\\'Asia/Seoul\\''";
         kit.server.failStatement("SET SYSTEM PARAMETERS 'timezone=\\''Asia/Seoul\\'''", -493);
         final Connection conn = kit.open("readWeight=slave:1");
@@ -252,7 +254,7 @@ public class LbKitTest {
 
         st.executeUpdate("UPDATE t SET a = 1");
 
-        assertEquals(1, kit.runs(kit.rw(2), set));
+        assertEquals(0, kit.runs(kit.rw(2), set));
         assertEquals(1, kit.runs(kit.rw(2), "UPDATE t SET a = 1"));
     }
 

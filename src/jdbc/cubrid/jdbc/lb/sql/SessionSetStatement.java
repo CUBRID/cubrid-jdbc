@@ -421,59 +421,127 @@ public final class SessionSetStatement {
     }
 
     /**
-     * Classifies {@code sql}. Each statement of a multi-statement string is classified on its own,
-     * and a later one wins over an earlier one on the same setting.
+     * Classifies what a call runs of {@code sql}: every statement, as {@code execute} runs a
+     * multi-statement string, a later one winning over an earlier one on the same setting, or the
+     * first only, as {@code executeQuery}, {@code executeUpdate}, a batch entry and a
+     * CallableStatement run it.
+     *
+     * <p>{@code no_backslash_escapes} is the server's, so a backslash in a string is read both
+     * ways. Only what both readings find in the same statement counts: a SET only one reading finds
+     * is neither replayed nor pinned (spec 15.3).
      *
      * @param sql the statement text as the application sent it
+     * @param allStatements whether the call runs every statement, or the first only
      * @return what it changed, never {@code null}
      */
-    public static SessionSetStatement parse(final String sql) {
-        final SessionSetStatement read = parseReading(sql, sql);
-        if (sql == null || sql.indexOf('\\') < 0) {
-            return read;
-        }
-        // As the classifier reads it: no_backslash_escapes is the server's, so both ways. The
-        // escaped copy keeps every position: statements are found in it, and replayed as written.
-        final String escaped = SqlLexer.withBackslashEscapes(sql);
-        if (escaped == null || escaped.equals(sql)) {
-            return read;
-        }
-        return new Builder().then(read).then(parseReading(escaped, sql)).build();
-    }
-
-    /**
-     * Statements are found in {@code sql}; the text a replay runs is taken from {@code written},
-     * the same text as the application wrote it.
-     */
-    private static SessionSetStatement parseReading(final String sql, final String written) {
+    public static SessionSetStatement parse(final String sql, final boolean allStatements) {
         if (sql == null) {
             return NONE_RESULT;
         }
-
-        if (sql.indexOf(';') < 0) {
-            return parseStatement(sql, written, SqlLexer.skipWhitespaceAndComments(sql, 0));
+        final List<Found> read = statements(sql, sql);
+        List<Found> found = read;
+        boolean oneStatement = read.size() <= 1;
+        // The escaped copy keeps every position: statements are found in it, replayed as written.
+        final String escaped = sql.indexOf('\\') < 0 ? null : SqlLexer.withBackslashEscapes(sql);
+        if (escaped != null && !escaped.equals(sql)) {
+            final List<Found> other = statements(escaped, sql);
+            oneStatement &= other.size() <= 1;
+            found = agreed(read, other);
         }
-
+        if (!allStatements && !found.isEmpty()) {
+            // Both readings start the text at the same place: the first they agree on ran if it
+            // is the first of each.
+            found =
+                    found.get(0).start == read.get(0).start
+                            ? found.subList(0, 1)
+                            : Collections.<Found>emptyList();
+        }
+        if (oneStatement) {
+            return found.isEmpty() ? NONE_RESULT : found.get(0).set;
+        }
         final Builder all = new Builder();
-        SessionSetStatement last = NONE_RESULT;
-        int statements = 0;
+        for (Found each : found) {
+            all.then(each.set);
+        }
+        all.severalStatements = allStatements;
+        return all.build();
+    }
+
+    /**
+     * The statements of one reading. They are found in {@code sql}; the text a replay runs is taken
+     * from {@code written}, as the application wrote it.
+     */
+    private static List<Found> statements(final String sql, final String written) {
+        final List<Found> found = new ArrayList<Found>();
         int start = 0;
         while (start <= sql.length()) {
             final int end = SqlLexer.statementEnd(sql, start);
             final String part = sql.substring(start, end);
             final int body = SqlLexer.skipWhitespaceAndComments(part, 0);
             if (body < part.length()) {
-                statements++;
-                last = parseStatement(part, written.substring(start, end), body);
-                all.then(last);
+                found.add(
+                        new Found(
+                                start,
+                                end,
+                                parseStatement(part, written.substring(start, end), body)));
             }
             start = end + 1;
         }
-        if (statements == 1) {
-            return last; // one statement and a ';' after it
+        return found;
+    }
+
+    /** The statements both readings find at the same place, with what both make of each. */
+    private static List<Found> agreed(final List<Found> one, final List<Found> other) {
+        final List<Found> both = new ArrayList<Found>();
+        int j = 0;
+        for (Found a : one) {
+            while (j < other.size() && other.get(j).start < a.start) {
+                j++;
+            }
+            if (j < other.size() && other.get(j).start == a.start && other.get(j).end == a.end) {
+                both.add(new Found(a.start, a.end, common(a.set, other.get(j).set)));
+            }
         }
-        all.severalStatements = statements > 1;
-        return all.build();
+        return both;
+    }
+
+    /** What two readings of one statement both find in it. */
+    private static SessionSetStatement common(
+            final SessionSetStatement a, final SessionSetStatement b) {
+        final Map<String, String> replay = new LinkedHashMap<String, String>();
+        for (Map.Entry<String, String> each : a.replay.entrySet()) {
+            if (each.getValue().equals(b.replay.get(each.getKey()))) {
+                replay.put(each.getKey(), each.getValue());
+            }
+        }
+        final List<String> nonSessionParams = new ArrayList<String>(a.nonSessionParams);
+        nonSessionParams.retainAll(b.nonSessionParams);
+        return new SessionSetStatement(
+                Collections.unmodifiableMap(replay),
+                Collections.unmodifiableSet(both(a.pins, b.pins)),
+                Collections.unmodifiableSet(both(a.unpins, b.unpins)),
+                Collections.unmodifiableList(nonSessionParams),
+                Collections.unmodifiableSet(both(a.pinsIfFailed, b.pinsIfFailed)),
+                a.boundKey != null && a.boundKey.equals(b.boundKey) ? a.boundKey : null);
+    }
+
+    private static Set<String> both(final Set<String> a, final Set<String> b) {
+        final Set<String> both = new LinkedHashSet<String>(a);
+        both.retainAll(b);
+        return both;
+    }
+
+    /** A statement of one reading: where it is in the text, and what it changed. */
+    private static final class Found {
+        final int start;
+        final int end;
+        final SessionSetStatement set;
+
+        Found(final int start, final int end, final SessionSetStatement set) {
+            this.start = start;
+            this.end = end;
+            this.set = set;
+        }
     }
 
     /**

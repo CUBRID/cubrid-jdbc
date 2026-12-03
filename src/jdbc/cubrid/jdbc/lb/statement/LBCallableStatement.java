@@ -290,7 +290,8 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
     /**
      * Runs the CALL through the execute path every statement takes: open statements are prepared
      * before a login, the login or the INTO variable is recorded after it, and the run is routed
-     * and counted. It is never run again: a stored procedure is not idempotent.
+     * and counted. It is never run again: a stored procedure is not idempotent. Every call runs the
+     * first statement only, {@code execute} too: the CAS runs what a CALL's prepare compiled.
      */
     private <T> T runCall(final SqlExecution<T> execution) throws SQLException {
         lastRanSql = false;
@@ -298,6 +299,7 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
                 sql,
                 statementDelegate.routeFor(RoutedSql.of(sql, lbConnection.sqlClassifier())),
                 false,
+                LBStatement.FIRST_STATEMENT,
                 new SqlExecution<T>() {
                     public T run() throws SQLException {
                         final T result = execution.run();

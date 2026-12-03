@@ -108,6 +108,71 @@ public class SessionReplayTest {
         assertEquals(Collections.<String>emptyList(), kit.legLeaks());
     }
 
+    /**
+     * r9 M1: {@code executeUpdate}, {@code executeQuery} and a batch entry run the first statement
+     * of a string, as core's {@code executeCore(false)} and the CAS batch do. A SET after it ran
+     * nowhere, and a DROP VARIABLE after it dropped nothing; {@code execute} runs both.
+     */
+    @Test
+    public void onlyTheStatementsTheCallRunsChangeTheSession() throws Exception {
+        final LoadBalanceConnection conn = kit.open("readWeight=slave:1");
+        final Statement st = conn.createStatement();
+        st.executeQuery("SELECT a FROM t").close();
+        final String ro = conn.getCurrentRoEndpoint().getId();
+        st.execute("SELECT 1 INTO v FROM db_root");
+
+        st.executeUpdate("UPDATE t SET a = 1; SET TIMEZONE 'Asia/Tokyo'");
+        st.executeQuery("SELECT a FROM t; SET NAMES euckr").close();
+        st.addBatch("UPDATE t SET a = 2; SET TRANSACTION LOCK TIMEOUT 7");
+        st.executeBatch();
+        st.executeUpdate("UPDATE t SET a = 3; DROP VARIABLE v");
+        st.executeQuery("SELECT v FROM db_root").close();
+        conn.prepareStatement("UPDATE t SET a = 5; SET TIMEZONE 'Asia/Seoul'").executeUpdate();
+        assertEquals(0, kit.runs(ro, "SET TIMEZONE 'Asia/Tokyo'"));
+        assertEquals(0, kit.runs(ro, "SET NAMES euckr"));
+        assertEquals(0, kit.runs(ro, "SET TRANSACTION LOCK TIMEOUT 7"));
+        assertEquals(0, kit.runs(ro, "SET TIMEZONE 'Asia/Seoul'"));
+        assertEquals(1, kit.runs(kit.rw(1), "SELECT v FROM db_root"));
+
+        st.execute("UPDATE t SET a = 4; SET TIMEZONE 'Asia/Tokyo'");
+        assertEquals(1, kit.runs(ro, "SET TIMEZONE 'Asia/Tokyo'"));
+    }
+
+    /**
+     * A CallableStatement runs its first statement, {@code execute} too: the CAS runs what a CALL's
+     * prepare compiled (sandbox, 2026-12-03).
+     */
+    @Test
+    public void aCallableStatementRunsItsFirstStatementOnly() throws Exception {
+        final LoadBalanceConnection conn = kit.open("readWeight=slave:1");
+        conn.createStatement().executeQuery("SELECT a FROM t").close();
+        final String ro = conn.getCurrentRoEndpoint().getId();
+
+        conn.prepareCall("CALL p(); SET TIMEZONE 'Asia/Tokyo'").execute();
+        conn.prepareCall("CALL p(); SET NAMES euckr").executeUpdate();
+        assertEquals(1, kit.runs(kit.rw(1), "CALL p(); SET TIMEZONE 'Asia/Tokyo'"));
+        assertEquals(0, kit.runs(ro, "SET TIMEZONE 'Asia/Tokyo'"));
+        assertEquals(0, kit.runs(ro, "SET NAMES euckr"));
+    }
+
+    /**
+     * r9 C1: with quotes doubled, as a server with the default {@code no_backslash_escapes=yes}
+     * reads them, the SET is inside the string. The other reading ends the string at {@code \'}; a
+     * SET only one reading finds is neither replayed nor pinned (spec 15.3).
+     */
+    @Test
+    public void aSetOnlyOneReadingOfABackslashFindsRunsNowhere() throws Exception {
+        final LoadBalanceConnection conn = kit.open("readWeight=slave:1");
+        final Statement st = conn.createStatement();
+        st.executeQuery("SELECT a FROM t").close();
+        final String ro = conn.getCurrentRoEndpoint().getId();
+
+        st.execute("SELECT a FROM t WHERE b = 'z\\''; SET OPTIMIZATION LEVEL 2; -- '");
+        st.executeQuery("SELECT a FROM t").close();
+        assertEquals(0, kit.runs(ro, "SET OPTIMIZATION LEVEL 2"));
+        assertEquals(Collections.<String>emptySet(), conn.getSessionState().getReadPinReasons());
+    }
+
     private static void run(final Statement st, final List<String> sqls, final List<String> sent)
             throws SQLException {
         for (String sql : sqls) {

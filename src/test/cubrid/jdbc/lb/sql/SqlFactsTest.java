@@ -60,26 +60,34 @@ public class SqlFactsTest {
         ""
     };
 
+    /** {@link SqlFacts#of} is what {@code execute} runs; its first statement, what others run. */
     @Test
     public void answersWhatTheDetectorsAnswer() {
         for (String sql : SQLS) {
-            final SqlFacts facts = SqlFacts.of(sql);
-            assertEquals(sql, HintParser.parse(sql).getTargetHint(), facts.hints().getTargetHint());
-            final SessionSetStatement set = SessionSetStatement.parse(sql);
-            assertEquals(sql, set.getReplay(), facts.sessionSet().getReplay());
-            assertEquals(sql, set.getPins(), facts.sessionSet().getPins());
-            assertEquals(sql, set.getUnpins(), facts.sessionSet().getUnpins());
-            assertEquals(sql, set.getPinsIfFailed(), facts.sessionSet().getPinsIfFailed());
-            assertEquals(sql, set.getBoundKey(), facts.sessionSet().getBoundKey());
-            assertEquals(sql, IntoVariables.assignedBy(sql), facts.assignedVariables());
-            assertEquals(sql, IntoVariables.droppedBy(sql), facts.droppedVariables());
-            assertEquals(sql, IntoVariables.assignedIfFailed(sql), facts.assignedIfFailed());
-            assertEquals(
-                    sql, SessionSetStatement.assignsUserVariable(sql), facts.assignsUserVariable());
-            assertEquals(
-                    sql,
-                    SessionSetStatement.preparesOrDropsAStatement(sql),
-                    facts.preparesOrDropsAStatement());
+            for (boolean all : new boolean[] {true, false}) {
+                final SqlFacts facts = all ? SqlFacts.of(sql) : SqlFacts.of(sql).firstStatement();
+                final String what = sql + (all ? "" : " (first statement)");
+                assertEquals(
+                        what, HintParser.parse(sql).getTargetHint(), facts.hints().getTargetHint());
+                final SessionSetStatement set = SessionSetStatement.parse(sql, all);
+                assertEquals(what, set.getReplay(), facts.sessionSet().getReplay());
+                assertEquals(what, set.getPins(), facts.sessionSet().getPins());
+                assertEquals(what, set.getUnpins(), facts.sessionSet().getUnpins());
+                assertEquals(what, set.getPinsIfFailed(), facts.sessionSet().getPinsIfFailed());
+                assertEquals(what, set.getBoundKey(), facts.sessionSet().getBoundKey());
+                assertEquals(what, IntoVariables.assignedBy(sql, all), facts.assignedVariables());
+                assertEquals(what, IntoVariables.droppedBy(sql, all), facts.droppedVariables());
+                assertEquals(
+                        what, IntoVariables.assignedIfFailed(sql, all), facts.assignedIfFailed());
+                assertEquals(
+                        what,
+                        SessionSetStatement.assignsUserVariable(sql),
+                        facts.assignsUserVariable());
+                assertEquals(
+                        what,
+                        SessionSetStatement.preparesOrDropsAStatement(sql),
+                        facts.preparesOrDropsAStatement());
+            }
         }
     }
 

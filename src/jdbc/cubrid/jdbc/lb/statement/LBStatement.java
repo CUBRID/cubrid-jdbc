@@ -65,6 +65,15 @@ import java.util.function.BooleanSupplier;
  * rebind does not lose them.
  */
 public class LBStatement extends CUBRIDStatement {
+    /** {@code execute} runs every statement of a multi-statement string: executeCore(true). */
+    static final boolean ALL_STATEMENTS = true;
+
+    /**
+     * Any other call runs the first statement only: executeCore(false), the CAS batch, and every
+     * call of a CallableStatement, whose prepare compiles that one.
+     */
+    static final boolean FIRST_STATEMENT = false;
+
     private static final BooleanSupplier NO_RW_TRANSACTION =
             new BooleanSupplier() {
                 public boolean getAsBoolean() {
@@ -172,6 +181,7 @@ public class LBStatement extends CUBRIDStatement {
                 executeWithFailover(
                         executedSql,
                         route,
+                        FIRST_STATEMENT,
                         new SqlExecution<ResultSet>() {
                             public ResultSet run() throws SQLException {
                                 Statement statement = createPhyStmt(executedSql, target);
@@ -192,6 +202,7 @@ public class LBStatement extends CUBRIDStatement {
         return executeWithFailover(
                         executedSql,
                         route,
+                        FIRST_STATEMENT,
                         new SqlExecution<Integer>() {
                             public Integer run() throws SQLException {
                                 Statement statement = createPhyStmt(executedSql, target);
@@ -212,6 +223,7 @@ public class LBStatement extends CUBRIDStatement {
         return executeWithFailover(
                         executedSql,
                         route,
+                        ALL_STATEMENTS,
                         new SqlExecution<Boolean>() {
                             public Boolean run() throws SQLException {
                                 Statement statement = createPhyStmt(executedSql, target);
@@ -275,6 +287,7 @@ public class LBStatement extends CUBRIDStatement {
         return executeWithFailover(
                         executedSql,
                         route,
+                        ALL_STATEMENTS,
                         new SqlExecution<Boolean>() {
                             public Boolean run() throws SQLException {
                                 Statement statement = createPhyStmt(executedSql, target);
@@ -297,6 +310,7 @@ public class LBStatement extends CUBRIDStatement {
         return executeWithFailover(
                         executedSql,
                         route,
+                        ALL_STATEMENTS,
                         new SqlExecution<Boolean>() {
                             public Boolean run() throws SQLException {
                                 Statement statement = createPhyStmt(executedSql, target);
@@ -319,6 +333,7 @@ public class LBStatement extends CUBRIDStatement {
         return executeWithFailover(
                         executedSql,
                         route,
+                        ALL_STATEMENTS,
                         new SqlExecution<Boolean>() {
                             public Boolean run() throws SQLException {
                                 Statement statement = createPhyStmt(executedSql, target);
@@ -341,6 +356,7 @@ public class LBStatement extends CUBRIDStatement {
         return executeWithFailover(
                         executedSql,
                         route,
+                        FIRST_STATEMENT,
                         new SqlExecution<Integer>() {
                             public Integer run() throws SQLException {
                                 Statement statement = createPhyStmt(executedSql, target);
@@ -362,6 +378,7 @@ public class LBStatement extends CUBRIDStatement {
         return executeWithFailover(
                         executedSql,
                         route,
+                        FIRST_STATEMENT,
                         new SqlExecution<Integer>() {
                             public Integer run() throws SQLException {
                                 Statement statement = createPhyStmt(executedSql, target);
@@ -383,6 +400,7 @@ public class LBStatement extends CUBRIDStatement {
         return executeWithFailover(
                         executedSql,
                         route,
+                        FIRST_STATEMENT,
                         new SqlExecution<Integer>() {
                             public Integer run() throws SQLException {
                                 Statement statement = createPhyStmt(executedSql, target);
@@ -667,9 +685,12 @@ public class LBStatement extends CUBRIDStatement {
     }
 
     protected <T> T executeWithFailover(
-            final String sql, final RouteDecision route, final SqlExecution<T> execution)
+            final String sql,
+            final RouteDecision route,
+            final boolean allStatements,
+            final SqlExecution<T> execution)
             throws SQLException {
-        return executeWithFailover(sql, route, true, execution);
+        return executeWithFailover(sql, route, true, allStatements, execution);
     }
 
     /**
@@ -683,6 +704,8 @@ public class LBStatement extends CUBRIDStatement {
      * @param route the statement's routing decision, which the routing records name
      * @param retrySafe whether running {@code execution} again after a rebind is safe; a CALL
      *     passes {@code false}
+     * @param allStatements whether the execution runs every statement of a multi-statement {@code
+     *     sql}, {@link #ALL_STATEMENTS}, or the first only, {@link #FIRST_STATEMENT}
      * @param execution the physical execution to run
      * @return the execution's result
      * @throws SQLException if the execution fails and cannot be recovered or retried
@@ -691,6 +714,7 @@ public class LBStatement extends CUBRIDStatement {
             final String sql,
             final RouteDecision route,
             final boolean retrySafe,
+            final boolean allStatements,
             final SqlExecution<T> execution)
             throws SQLException {
         // One statement at a time on a connection, as core's synchronized (con): a statement of
@@ -698,7 +722,7 @@ public class LBStatement extends CUBRIDStatement {
         synchronized (lbConnection) {
             lbConnection.beginStatementRoute(route);
             try {
-                return runStatement(sql, route.getTarget(), retrySafe, execution);
+                return runStatement(sql, route.getTarget(), retrySafe, allStatements, execution);
             } finally {
                 lbConnection.endStatementRoute();
             }
@@ -709,6 +733,7 @@ public class LBStatement extends CUBRIDStatement {
             final String sql,
             final RouteTarget target,
             final boolean retrySafe,
+            final boolean allStatements,
             final SqlExecution<T> execution)
             throws SQLException {
         final ExecuteFailoverHandler handler = lbConnection.getExecuteFailoverHandler();
@@ -733,7 +758,7 @@ public class LBStatement extends CUBRIDStatement {
                     retrySafe && lbConnection.mayRetryRejectedReadOnRw(target, sql, failure);
             lbConnection.settleReadLegRollback(!runAgain);
             if (!runAgain) {
-                lbConnection.afterStatementFailed(sql);
+                lbConnection.afterStatementFailed(sql, allStatements);
                 throw failure;
             }
             lbConnection.beginRejectedReadRetry(sql, failure);
@@ -749,7 +774,7 @@ public class LBStatement extends CUBRIDStatement {
             }
         }
         lbConnection.settleReadLegRollback(false);
-        lbConnection.afterStatementSucceeded(sql, ranOn, valuesOfRun);
+        lbConnection.afterStatementSucceeded(sql, ranOn, valuesOfRun, allStatements);
         return result;
     }
 
@@ -836,7 +861,7 @@ public class LBStatement extends CUBRIDStatement {
         // Core sends no batch for a prepared statement without parameters: no counts, nothing ran.
         if (counts.length > 0) {
             for (String each : sqls) {
-                lbConnection.afterStatementSucceeded(each, target);
+                lbConnection.afterStatementSucceeded(each, target, null, FIRST_STATEMENT);
             }
         }
         return counts;
@@ -931,6 +956,7 @@ public class LBStatement extends CUBRIDStatement {
         return executeWithFailover(
                 sql,
                 route,
+                FIRST_STATEMENT,
                 new SqlExecution<CUBRIDOID>() {
                     public CUBRIDOID run() throws SQLException {
                         return invokeExecInsert(createPhyStmt(sql, target), sql);

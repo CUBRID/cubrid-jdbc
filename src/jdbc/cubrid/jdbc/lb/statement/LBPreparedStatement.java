@@ -262,6 +262,7 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
                 statementDelegate.executeWithFailover(
                         sql,
                         route,
+                        LBStatement.FIRST_STATEMENT,
                         new SqlExecution<ResultSet>() {
                             public ResultSet run() throws SQLException {
                                 PreparedStatement physicalStatement = physicalPsWithParams(target);
@@ -282,6 +283,7 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
                 .executeWithFailover(
                         sql,
                         route,
+                        LBStatement.FIRST_STATEMENT,
                         new SqlExecution<Integer>() {
                             public Integer run() throws SQLException {
                                 PreparedStatement physicalStatement = physicalPsWithParams(target);
@@ -302,6 +304,7 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
                 .executeWithFailover(
                         sql,
                         route,
+                        LBStatement.ALL_STATEMENTS,
                         new SqlExecution<Boolean>() {
                             public Boolean run() throws SQLException {
                                 PreparedStatement physicalStatement = physicalPsWithParams(target);
@@ -689,6 +692,7 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
         return statementDelegate.executeWithFailover(
                 sql,
                 route,
+                LBStatement.FIRST_STATEMENT,
                 new SqlExecution<CUBRIDOID>() {
                     public CUBRIDOID run() throws SQLException {
                         return invokeExecInsert(physicalPsWithParams(target));

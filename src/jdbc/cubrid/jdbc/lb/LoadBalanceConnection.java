@@ -3227,22 +3227,16 @@ public class LoadBalanceConnection extends CUBRIDConnection {
      *
      * @param sql the statement as the application issued it
      * @param ranOn the leg it ran on
-     */
-    public void afterStatementSucceeded(final String sql, final RouteTarget ranOn) {
-        sessionSets.afterStatementSucceeded(sql, ranOn);
-    }
-
-    /**
-     * {@link #afterStatementSucceeded(String, Router.RouteTarget)} for a statement that took values
-     * from {@code ?}.
-     *
-     * @param sql the statement as the application issued it
-     * @param ranOn the leg it ran on
      * @param withValues the statement with the values of this run, or null when it kept none
+     * @param allStatements whether the call ran every statement of {@code sql}, as {@code execute}
+     *     does, or the first only
      */
     public void afterStatementSucceeded(
-            final String sql, final RouteTarget ranOn, final BoundRun withValues) {
-        sessionSets.afterStatementSucceeded(sql, ranOn, withValues);
+            final String sql,
+            final RouteTarget ranOn,
+            final BoundRun withValues,
+            final boolean allStatements) {
+        sessionSets.afterStatementSucceeded(sql, ranOn, withValues, allStatements);
     }
 
     /**
@@ -3250,9 +3244,10 @@ public class LoadBalanceConnection extends CUBRIDConnection {
      * SessionSets#afterStatementFailed}.
      *
      * @param sql the statement as the application issued it
+     * @param allStatements whether the call runs every statement of {@code sql}, or the first only
      */
-    public void afterStatementFailed(final String sql) {
-        sessionSets.afterStatementFailed(sql);
+    public void afterStatementFailed(final String sql, final boolean allStatements) {
+        sessionSets.afterStatementFailed(sql, allStatements);
     }
 
     /**

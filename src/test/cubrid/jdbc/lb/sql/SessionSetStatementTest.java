@@ -45,8 +45,13 @@ import org.junit.Test;
 
 public class SessionSetStatementTest {
 
+    /** What {@code execute} runs of {@code sql}: every statement. */
+    private static SessionSetStatement parse(final String sql) {
+        return SessionSetStatement.parse(sql, true);
+    }
+
     private static Map<String, String> replay(final String sql) {
-        return SessionSetStatement.parse(sql).getReplay();
+        return parse(sql).getReplay();
     }
 
     private static List<String> replayed(final String sql) {
@@ -54,11 +59,11 @@ public class SessionSetStatementTest {
     }
 
     private static Set<String> pins(final String sql) {
-        return SessionSetStatement.parse(sql).getPins();
+        return parse(sql).getPins();
     }
 
     private static Set<String> unpins(final String sql) {
-        return SessionSetStatement.parse(sql).getUnpins();
+        return parse(sql).getUnpins();
     }
 
     private static Set<String> only(final String reason) {
@@ -66,7 +71,7 @@ public class SessionSetStatementTest {
     }
 
     private static void assertUntracked(final String sql) {
-        assertFalse(sql, SessionSetStatement.parse(sql).changesSession());
+        assertFalse(sql, parse(sql).changesSession());
     }
 
     @Test
@@ -143,7 +148,7 @@ public class SessionSetStatementTest {
     public void loginWithoutTheDbUserClassIsAProcedureCall() {
         assertUntracked("CALL login('alice', '10.0.0.1')");
         assertUntracked("CALL login(?, ?)");
-        assertNull(SessionSetStatement.parse("CALL login(?, ?)").getBoundKey());
+        assertNull(parse("CALL login(?, ?)").getBoundKey());
         assertUntracked("CALL login('u', ') ON CLASS db_user')");
         assertUntracked("CALL login('u', 'pw') ON CLASS login_audit");
         assertUntracked("CALL login('u', 'pw') ON db_user");
@@ -179,8 +184,7 @@ public class SessionSetStatementTest {
         assertEquals(
                 "CALL login('u', f(')')) ON /* c */ CLASS \"db_user\"",
                 replay("CALL login('u', f(')')) ON /* c */ CLASS \"db_user\"").get(key));
-        assertEquals(
-                key, SessionSetStatement.parse("CALL login(CLASS db_user, ?, ?)").getBoundKey());
+        assertEquals(key, parse("CALL login(CLASS db_user, ?, ?)").getBoundKey());
     }
 
     /** A parameter LB cannot place pins. */
@@ -207,15 +211,12 @@ public class SessionSetStatementTest {
      */
     @Test
     public void nonSessionParameterIsReportedWithoutPin() {
-        SessionSetStatement s =
-                SessionSetStatement.parse("set system parameters 'group_concat_max_len=10000'");
+        SessionSetStatement s = parse("set system parameters 'group_concat_max_len=10000'");
         assertEquals(Arrays.asList("group_concat_max_len"), s.getNonSessionParams());
         assertTrue(s.getPins().isEmpty());
         assertTrue(s.getReplay().isEmpty());
 
-        s =
-                SessionSetStatement.parse(
-                        "set system parameters 'default_week_format=1; error_log_level=warning'");
+        s = parse("set system parameters 'default_week_format=1; error_log_level=warning'");
         assertEquals(Arrays.asList("error_log_level"), s.getNonSessionParams());
         assertTrue(s.getPins().isEmpty());
         assertEquals(1, s.getReplay().size());
@@ -228,16 +229,13 @@ public class SessionSetStatementTest {
     @Test
     public void aListSplitOnWhiteSpaceIsReadAsTheEngineReadsIt() {
         SessionSetStatement s =
-                SessionSetStatement.parse(
-                        "SET SYSTEM PARAMETERS 'group_concat_max_len=4096 default_week_format=3'");
+                parse("SET SYSTEM PARAMETERS 'group_concat_max_len=4096 default_week_format=3'");
         assertEquals(Arrays.asList("group_concat_max_len"), s.getNonSessionParams());
         assertEquals(
                 Arrays.asList("SET SYSTEM PARAMETERS 'default_week_format=3'"),
                 new ArrayList<String>(s.getReplay().values()));
 
-        s =
-                SessionSetStatement.parse(
-                        "SET SYSTEM PARAMETERS 'default_week_format=3 group_concat_max_len=4096'");
+        s = parse("SET SYSTEM PARAMETERS 'default_week_format=3 group_concat_max_len=4096'");
         assertEquals(Arrays.asList("group_concat_max_len"), s.getNonSessionParams());
         assertEquals(
                 Arrays.asList("SET SYSTEM PARAMETERS 'default_week_format=3'"),
@@ -274,14 +272,65 @@ public class SessionSetStatementTest {
     }
 
     /**
-     * With {@code no_backslash_escapes=no} the server reads {@code 'It\'s'} as one string and runs
-     * the SET after it; the parser reads the string both ways, as the classifier does.
+     * r9 C1: {@code no_backslash_escapes} is the server's, and the two readings of a backslash may
+     * find different statements. What only one finds ran on one kind of server only: it is neither
+     * replayed nor pinned (spec 15.3). Quotes doubled, as the default server reads them, hide a SET
+     * the other reading finds; {@code 'It\'s'} ends where only a server with {@code
+     * no_backslash_escapes=no} ends it (r3 m3), and a comment may hide a quote from one reading.
      */
     @Test
-    public void aSetAfterABackslashEscapedQuoteIsSeen() {
+    public void aSetOnlyOneReadingOfABackslashFindsIsNeitherReplayedNorPinned() {
+        final String[] oneReadingOnly = {
+            "SELECT a FROM t WHERE b = 'z\\''; SET OPTIMIZATION LEVEL 2; -- '",
+            "SELECT a FROM t WHERE b = 'z\\''; SET @collect_exec_stats = 1; -- '",
+            "SELECT 'It\\'s' FROM t; SET NAMES euckr",
+            "SELECT 'It\\'s' FROM t; SET TIMEZONE 'Asia\\/Seoul'",
+            "SELECT 'C:\\'; SET NAMES utf8; -- \\''",
+            "SET SYSTEM PARAMETERS 'timezone=\\'Asia/Seoul\\''",
+            "SET SYSTEM PARAMETERS 'timezone=\\'Asia Seoul\\'; default_week_format=3'"
+        };
+        for (String sql : oneReadingOnly) {
+            final SessionSetStatement set = parse(sql);
+            assertFalse(sql, set.changesSession());
+            assertTrue(sql, set.getPinsIfFailed().isEmpty());
+        }
+        // What both readings find still counts.
         assertEquals(
-                Arrays.asList("SET NAMES euckr"),
-                replayed("SELECT 'It\\'s' FROM t; SET NAMES euckr"));
+                Arrays.asList("SET NAMES utf8", "SET TIMEZONE 'Asia/Seoul'"),
+                replayed("SET NAMES utf8; SELECT 'a\\b'; SET TIMEZONE 'Asia/Seoul'"));
+    }
+
+    /**
+     * r9 M1: {@code executeQuery}, {@code executeUpdate} and a batch entry run the first statement
+     * of a string. What follows it changed nothing, and the first failing changed nothing either; a
+     * bound login is replayed with its values only when it is the whole text.
+     */
+    @Test
+    public void aCallThatRunsTheFirstStatementChangesWhatThatOneDoes() {
+        final String update = "UPDATE t SET s = s; SET TIMEZONE 'Asia/Tokyo'";
+        assertFalse(SessionSetStatement.parse(update, false).changesSession());
+        assertTrue(SessionSetStatement.parse(update, false).getPinsIfFailed().isEmpty());
+        assertEquals(only("PARAM:TIMEZONE"), parse(update).getPinsIfFailed());
+
+        final SessionSetStatement set =
+                SessionSetStatement.parse("SET NAMES utf8; SET TIMEZONE 'Asia/Tokyo'", false);
+        assertEquals(
+                Arrays.asList("SET NAMES utf8"), new ArrayList<String>(set.getReplay().values()));
+        assertTrue(set.getPinsIfFailed().isEmpty());
+
+        final String login = "CALL login(?, ?) ON CLASS db_user";
+        assertEquals(
+                SessionSetStatement.LOGIN_KEY,
+                SessionSetStatement.parse(login + ";", false).getBoundKey());
+        final SessionSetStatement loginFirst =
+                SessionSetStatement.parse(login + "; SELECT 1", false);
+        assertNull(loginFirst.getBoundKey());
+        assertEquals(only(SessionSetStatement.LOGIN_KEY), loginFirst.getPins());
+        // Readings that end the first statement at different places agree on none of it.
+        assertFalse(
+                SessionSetStatement.parse(
+                                "SET NAMES 'utf8\\'; SET TIMEZONE 'Asia/Tokyo'; -- \\''", false)
+                        .changesSession());
     }
 
     /**
@@ -300,28 +349,20 @@ public class SessionSetStatementTest {
         assertEquals(
                 Arrays.asList("SET SYSTEM PARAMETERS 'timezone=Asia\\Seoul'"),
                 replayed("SET SYSTEM PARAMETERS 'timezone=Asia\\Seoul'"));
-        // Seen only when a backslash escapes: replayed as written too.
-        assertEquals(
-                Arrays.asList("SET TIMEZONE 'Asia\\/Seoul'"),
-                replayed("SELECT 'It\\'s' FROM t; SET TIMEZONE 'Asia\\/Seoul'"));
     }
 
     /**
-     * r7 m3: a parameter whose value a backslash escapes is replayed as written, which the server
-     * read: unescaping only the doubled quotes and quoting the value again made it {@code \''}, a
-     * syntax error, and a write leg that replays it could not open. Its other pairs, read as the
-     * server reads the list, keep their own keys.
+     * r7 m3: a parameter whose value has a backslash is replayed as written, which the server read:
+     * unescaping only the doubled quotes and quoting the value again made {@code \'} a {@code \''},
+     * a syntax error, and a write leg that replays it could not open. Its other pairs, read as the
+     * server reads the list, keep their own keys. A value {@code \'} escapes is read one way only.
      */
     @Test
     public void aParameterWithABackslashIsReplayedAsWritten() {
-        assertEquals(
-                Arrays.asList("SET SYSTEM PARAMETERS 'timezone=\\'Asia/Seoul\\''"),
-                replayed("SET SYSTEM PARAMETERS 'timezone=\\'Asia/Seoul\\''"));
         final SessionSetStatement s =
-                SessionSetStatement.parse(
-                        "SET SYSTEM PARAMETERS 'timezone=\\'Asia Seoul\\'; default_week_format=3'");
+                parse("SET SYSTEM PARAMETERS 'timezone=Asia\\Seoul; default_week_format=3'");
         assertEquals(
-                "SET SYSTEM PARAMETERS 'timezone=\\'Asia Seoul\\''",
+                "SET SYSTEM PARAMETERS 'timezone=Asia\\Seoul'",
                 s.getReplay().get(SessionSetStatement.TIMEZONE_KEY));
         assertEquals(
                 "SET SYSTEM PARAMETERS 'default_week_format=3'",
@@ -424,7 +465,7 @@ public class SessionSetStatementTest {
     /** The cost functions belong to the CAS process, not to the session, and change no result. */
     @Test
     public void optimizationCostIsReportedAndPinsNothing() {
-        SessionSetStatement s = SessionSetStatement.parse("SET OPTIMIZATION COST 'iscan' '0'");
+        SessionSetStatement s = parse("SET OPTIMIZATION COST 'iscan' '0'");
 
         assertEquals(Arrays.asList("optimization cost"), s.getNonSessionParams());
         assertTrue(s.getPins().isEmpty());
@@ -437,14 +478,14 @@ public class SessionSetStatementTest {
     public void aLoginOrALockTimeoutGivenValuesNamesItsKey() {
         assertEquals(
                 SessionSetStatement.LOGIN_KEY,
-                SessionSetStatement.parse("CALL login(?, ?) ON CLASS db_user").getBoundKey());
+                parse("CALL login(?, ?) ON CLASS db_user").getBoundKey());
         assertEquals(
                 SessionSetStatement.LOCK_TIMEOUT_KEY,
-                SessionSetStatement.parse("SET TRANSACTION LOCK TIMEOUT ?").getBoundKey());
+                parse("SET TRANSACTION LOCK TIMEOUT ?").getBoundKey());
         assertEquals(
                 "one statement and a ';' after it",
                 SessionSetStatement.LOGIN_KEY,
-                SessionSetStatement.parse("CALL login(?, ?) ON CLASS db_user;").getBoundKey());
+                parse("CALL login(?, ?) ON CLASS db_user;").getBoundKey());
         // Without the values it pins under the same key, as before.
         assertEquals(
                 only(SessionSetStatement.LOGIN_KEY), pins("CALL login(?, ?) ON CLASS db_user"));
@@ -452,18 +493,13 @@ public class SessionSetStatementTest {
 
     @Test
     public void noOtherStatementNamesABoundKey() {
-        assertNull(
-                SessionSetStatement.parse("CALL login('u', 'p') ON CLASS db_user").getBoundKey());
-        assertNull(SessionSetStatement.parse("SET NAMES ?").getBoundKey());
-        assertNull(SessionSetStatement.parse("SET OPTIMIZATION LEVEL ?").getBoundKey());
-        assertNull(SessionSetStatement.parse("SET TRANSACTION ISOLATION LEVEL ?").getBoundKey());
-        assertNull(
-                SessionSetStatement.parse("SET TRANSACTION LOCK TIMEOUT ?; SET NAMES utf8")
-                        .getBoundKey());
-        assertNull(
-                SessionSetStatement.parse("SET TRANSACTION ISOLATION LEVEL 4, LOCK TIMEOUT ?")
-                        .getBoundKey());
-        assertNull(SessionSetStatement.parse("SELECT 1 FROM db_root").getBoundKey());
+        assertNull(parse("CALL login('u', 'p') ON CLASS db_user").getBoundKey());
+        assertNull(parse("SET NAMES ?").getBoundKey());
+        assertNull(parse("SET OPTIMIZATION LEVEL ?").getBoundKey());
+        assertNull(parse("SET TRANSACTION ISOLATION LEVEL ?").getBoundKey());
+        assertNull(parse("SET TRANSACTION LOCK TIMEOUT ?; SET NAMES utf8").getBoundKey());
+        assertNull(parse("SET TRANSACTION ISOLATION LEVEL 4, LOCK TIMEOUT ?").getBoundKey());
+        assertNull(parse("SELECT 1 FROM db_root").getBoundKey());
     }
 
     /** Both legs trace; SHOW TRACE then runs where the traced query ran. */
@@ -574,21 +610,19 @@ public class SessionSetStatementTest {
                         Arrays.asList(
                                 SessionSetStatement.NAMES_KEY, SessionSetStatement.EXEC_STATS_PIN)),
                 new ArrayList<String>(
-                        SessionSetStatement.parse(
-                                        "SET NAMES utf8; SET @collect_exec_stats = 0; SELECT 1")
+                        parse("SET NAMES utf8; SET @collect_exec_stats = 0; SELECT 1")
                                 .getPinsIfFailed()));
         assertEquals(
                 only(SessionSetStatement.UNKNOWN_PIN),
-                SessionSetStatement.parse("SELECT 1; SET SYSTEM PARAMETERS 'no_such=1'")
-                        .getPinsIfFailed());
-        assertTrue(SessionSetStatement.parse("SET NAMES utf8").getPinsIfFailed().isEmpty());
-        assertTrue(SessionSetStatement.parse("SET NAMES utf8;").getPinsIfFailed().isEmpty());
+                parse("SELECT 1; SET SYSTEM PARAMETERS 'no_such=1'").getPinsIfFailed());
+        assertTrue(parse("SET NAMES utf8").getPinsIfFailed().isEmpty());
+        assertTrue(parse("SET NAMES utf8;").getPinsIfFailed().isEmpty());
         assertTrue(
-                SessionSetStatement.parse("SET TRANSACTION ISOLATION LEVEL 4, LOCK TIMEOUT 5")
+                parse("SET TRANSACTION ISOLATION LEVEL 4, LOCK TIMEOUT 5")
                         .getPinsIfFailed()
                         .isEmpty());
         assertTrue(
-                SessionSetStatement.parse("SELECT 1; SET SYSTEM PARAMETERS 'sort_buffer_size=1M'")
+                parse("SELECT 1; SET SYSTEM PARAMETERS 'sort_buffer_size=1M'")
                         .getPinsIfFailed()
                         .isEmpty());
     }
@@ -652,11 +686,8 @@ public class SessionSetStatementTest {
                 replay(body + "END; SET NAMES utf8").get(SessionSetStatement.NAMES_KEY));
         assertEquals(
                 only(SessionSetStatement.NAMES_KEY),
-                SessionSetStatement.parse(body + "END; SET NAMES utf8").getPinsIfFailed());
-        assertTrue(
-                SessionSetStatement.parse(body + "SET NAMES utf8; END")
-                        .getPinsIfFailed()
-                        .isEmpty());
+                parse(body + "END; SET NAMES utf8").getPinsIfFailed());
+        assertTrue(parse(body + "SET NAMES utf8; END").getPinsIfFailed().isEmpty());
         assertTrue(SessionSetStatement.preparesOrDropsAStatement(body + "END; DROP VARIABLE v"));
     }
 

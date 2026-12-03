@@ -62,10 +62,12 @@ public final class IntoVariables {
      * variable.
      *
      * @param sql the statement text as the application sent it
+     * @param allStatements whether the call runs every statement, as {@code execute} does, or the
+     *     first only
      * @return upper-cased names without a leading {@code :}; empty when there are none
      */
-    public static Set<String> assignedBy(final String sql) {
-        final Set<String> read = assignedByReading(sql);
+    public static Set<String> assignedBy(final String sql, final boolean allStatements) {
+        final Set<String> read = assignedByReading(sql, allStatements);
         if (sql == null || sql.indexOf('\\') < 0) {
             return read;
         }
@@ -75,11 +77,11 @@ public final class IntoVariables {
             return read;
         }
         final Set<String> both = new LinkedHashSet<String>(read);
-        both.addAll(assignedByReading(escaped));
+        both.addAll(assignedByReading(escaped, allStatements));
         return both;
     }
 
-    private static Set<String> assignedByReading(final String sql) {
+    private static Set<String> assignedByReading(final String sql, final boolean allStatements) {
         if (sql == null) {
             return Collections.emptySet();
         }
@@ -89,6 +91,9 @@ public final class IntoVariables {
         while (start <= sql.length()) {
             final int end = SqlLexer.statementEnd(sql, start);
             names = assignedIn(sql, start, end, names);
+            if (!allStatements && SqlLexer.skipWhitespaceAndComments(sql, start) < end) {
+                break;
+            }
             start = end + 1;
         }
         return names == null ? Collections.<String>emptySet() : names;
@@ -161,12 +166,29 @@ public final class IntoVariables {
 
     /**
      * Names {@code DROP VARIABLE v[, ...]} removes. {@code DEALLOCATE/DROP VARIABLE @v} drops a
-     * session variable, a namespace an {@code INTO/TO} clause never writes, so it names none.
+     * session variable, a namespace an {@code INTO/TO} clause never writes, so it names none. A
+     * dropped name's reads leave RW, so only a drop both readings of a backslash find counts.
      *
      * @param sql the statement text as the application sent it
+     * @param allStatements whether the call runs every statement, as {@code execute} does, or the
+     *     first only
      * @return upper-cased names; empty for any other statement
      */
-    public static Set<String> droppedBy(final String sql) {
+    public static Set<String> droppedBy(final String sql, final boolean allStatements) {
+        final Set<String> read = droppedByReading(sql, allStatements);
+        if (read.isEmpty() || sql.indexOf('\\') < 0) {
+            return read;
+        }
+        final String escaped = SqlLexer.withBackslashEscapes(sql);
+        if (escaped == null || escaped.equals(sql)) {
+            return read;
+        }
+        final Set<String> both = new LinkedHashSet<String>(read);
+        both.retainAll(droppedByReading(escaped, allStatements));
+        return both;
+    }
+
+    private static Set<String> droppedByReading(final String sql, final boolean allStatements) {
         if (sql == null) {
             return Collections.emptySet();
         }
@@ -176,6 +198,9 @@ public final class IntoVariables {
         while (start <= sql.length()) {
             final int end = SqlLexer.statementEnd(sql, start);
             names = droppedIn(sql, start, end, names);
+            if (!allStatements && SqlLexer.skipWhitespaceAndComments(sql, start) < end) {
+                break;
+            }
             start = end + 1;
         }
         return names == null ? Collections.<String>emptySet() : names;
@@ -233,14 +258,16 @@ public final class IntoVariables {
     /**
      * Names a string that failed may still have assigned: CUBRID keeps what its statements before
      * the failing one did, and which of them ran is not known. One statement that failed assigned
-     * nothing.
+     * nothing, as does a call that runs only the first statement.
      *
      * @param sql the statement text as the application sent it
+     * @param allStatements whether the call runs every statement, as {@code execute} does, or the
+     *     first only
      * @return upper-cased names; empty for a single statement
      */
-    public static Set<String> assignedIfFailed(final String sql) {
-        return sql != null && severalStatements(sql)
-                ? assignedBy(sql)
+    public static Set<String> assignedIfFailed(final String sql, final boolean allStatements) {
+        return allStatements && sql != null && severalStatements(sql)
+                ? assignedBy(sql, true)
                 : Collections.<String>emptySet();
     }
 

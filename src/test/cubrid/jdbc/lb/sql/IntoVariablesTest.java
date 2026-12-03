@@ -42,69 +42,105 @@ import org.junit.Test;
 
 public class IntoVariablesTest {
 
+    /** What {@code execute} runs of {@code sql}: every statement. */
+    private static Set<String> assignedBy(final String sql) {
+        return IntoVariables.assignedBy(sql, true);
+    }
+
+    private static Set<String> droppedBy(final String sql) {
+        return IntoVariables.droppedBy(sql, true);
+    }
+
+    private static Set<String> assignedIfFailed(final String sql) {
+        return IntoVariables.assignedIfFailed(sql, true);
+    }
+
     private static Set<String> names(final String... names) {
         return new HashSet<String>(Arrays.asList(names));
     }
 
     @Test
     public void intoAndToListsAreAssigned() {
-        assertEquals(names("SET1"), IntoVariables.assignedBy("select x into set1 from xoo"));
-        assertEquals(names("I1"), IntoVariables.assignedBy("SELECT i TO i1 FROM n;"));
+        assertEquals(names("SET1"), assignedBy("select x into set1 from xoo"));
+        assertEquals(names("I1"), assignedBy("SELECT i TO i1 FROM n;"));
+        assertEquals(names("A", "B"), assignedBy("SELECT x, y INTO :a, :b FROM t WHERE k = 1"));
+        assertEquals(names("V"), assignedBy("select 1 into /* c */ v"));
+        assertEquals(names("Q"), assignedBy("select 1 into \"q\" from t"));
+        assertEquals(names("W"), assignedBy("WITH c AS (SELECT 1 a) SELECT a INTO w FROM c"));
         assertEquals(
-                names("A", "B"),
-                IntoVariables.assignedBy("SELECT x, y INTO :a, :b FROM t WHERE k = 1"));
-        assertEquals(names("V"), IntoVariables.assignedBy("select 1 into /* c */ v"));
-        assertEquals(names("Q"), IntoVariables.assignedBy("select 1 into \"q\" from t"));
-        assertEquals(
-                names("W"),
-                IntoVariables.assignedBy("WITH c AS (SELECT 1 a) SELECT a INTO w FROM c"));
-        assertEquals(
-                names("V1", "V2"),
-                IntoVariables.assignedBy("select 1 into v1; select 2 to v2 from db_root"));
+                names("V1", "V2"), assignedBy("select 1 into v1; select 2 to v2 from db_root"));
     }
 
     /** Read both ways, as the classifier reads a backslash: the server's setting decides. */
     @Test
     public void aVariableAfterABackslashEscapedQuoteIsAssigned() {
-        assertEquals(names("V"), IntoVariables.assignedBy("SELECT 'It\\'s' INTO v FROM db_root"));
+        assertEquals(names("V"), assignedBy("SELECT 'It\\'s' INTO v FROM db_root"));
+    }
+
+    /**
+     * A drop lets reads of the name leave RW, so only one both readings of a backslash find counts
+     * (r9 C1): a comment hides the quote that closes the other reading's string.
+     */
+    @Test
+    public void aDropOnlyOneReadingOfABackslashFindsDropsNothing() {
+        assertEquals(names(), droppedBy("SELECT 'C:\\'; DROP VARIABLE v; -- \\''"));
+        assertEquals(names("V"), droppedBy("SELECT 'a\\b'; DROP VARIABLE v"));
+    }
+
+    /**
+     * r9 M1: {@code executeQuery}, {@code executeUpdate} and a batch entry run the first statement
+     * of a string, so what follows it assigns and drops nothing, and its failure assigned nothing.
+     */
+    @Test
+    public void aCallThatRunsTheFirstStatementReadsThatOne() {
+        assertEquals(
+                names(), IntoVariables.droppedBy("UPDATE t SET a = 1; DROP VARIABLE v", false));
+        assertEquals(
+                names(),
+                IntoVariables.assignedBy(
+                        "UPDATE t SET a = 1; SELECT 1 INTO v FROM db_root", false));
+        assertEquals(
+                names(),
+                IntoVariables.assignedIfFailed("SELECT 1 INTO v FROM db_root; SELECT x", false));
+        assertEquals(
+                names("V"),
+                IntoVariables.assignedBy("SELECT 1 INTO v FROM db_root; SELECT 2", false));
+        assertEquals(names("V"), droppedBy("UPDATE t SET a = 1; DROP VARIABLE v"));
     }
 
     @Test
     public void otherStatementsWithAnIntoClauseAssign() {
         assertEquals(
-                names("OIDX"),
-                IntoVariables.assignedBy("insert into tree2(a, text) values (1, 'A') into oidx;"));
-        assertEquals(names("O"), IntoVariables.assignedBy("INSERT t VALUES (1) INTO :o"));
-        assertEquals(names("R"), IntoVariables.assignedBy("REPLACE INTO t VALUES (1) TO r"));
-        assertEquals(names("RES"), IntoVariables.assignedBy("CALL f(1) INTO :res"));
-        assertEquals(names("E"), IntoVariables.assignedBy("EVALUATE 1 + 2 INTO e"));
-        assertEquals(names("LVL"), IntoVariables.assignedBy("GET OPTIMIZATION LEVEL INTO :lvl"));
+                names("OIDX"), assignedBy("insert into tree2(a, text) values (1, 'A') into oidx;"));
+        assertEquals(names("O"), assignedBy("INSERT t VALUES (1) INTO :o"));
+        assertEquals(names("R"), assignedBy("REPLACE INTO t VALUES (1) TO r"));
+        assertEquals(names("RES"), assignedBy("CALL f(1) INTO :res"));
+        assertEquals(names("E"), assignedBy("EVALUATE 1 + 2 INTO e"));
+        assertEquals(names("LVL"), assignedBy("GET OPTIMIZATION LEVEL INTO :lvl"));
     }
 
     @Test
     public void dropVariableNamesWhatItRemoves() {
-        assertEquals(names("V1", "V2"), IntoVariables.droppedBy("DROP VARIABLE v1, v2;"));
-        assertEquals(names("Q"), IntoVariables.droppedBy("drop variable \"q\""));
+        assertEquals(names("V1", "V2"), droppedBy("DROP VARIABLE v1, v2;"));
+        assertEquals(names("Q"), droppedBy("drop variable \"q\""));
         // @name is a session variable: an INTO/TO variable of the same name stays.
-        assertEquals(Collections.emptySet(), IntoVariables.droppedBy("DEALLOCATE VARIABLE @v"));
-        assertEquals(Collections.emptySet(), IntoVariables.droppedBy("DROP VARIABLE @v, @w"));
-        assertEquals(Collections.emptySet(), IntoVariables.droppedBy("DROP TABLE v"));
-        assertEquals(names("A"), IntoVariables.droppedBy("SELECT 1 INTO a; DROP VARIABLE a"));
+        assertEquals(Collections.emptySet(), droppedBy("DEALLOCATE VARIABLE @v"));
+        assertEquals(Collections.emptySet(), droppedBy("DROP VARIABLE @v, @w"));
+        assertEquals(Collections.emptySet(), droppedBy("DROP TABLE v"));
+        assertEquals(names("A"), droppedBy("SELECT 1 INTO a; DROP VARIABLE a"));
         // An @ of an earlier statement does not reach this one (r6 m5, found in the corpus).
         assertEquals(
-                names("A", "B"),
-                IntoVariables.droppedBy("SELECT 1 FROM t WHERE @b > 0; DROP VARIABLE a, b"));
+                names("A", "B"), droppedBy("SELECT 1 FROM t WHERE @b > 0; DROP VARIABLE a, b"));
     }
 
     @Test
     public void otherIntoIsNotAnAssignment() {
-        assertEquals(Collections.emptySet(), IntoVariables.assignedBy("INSERT INTO t VALUES (1)"));
-        assertEquals(
-                Collections.emptySet(), IntoVariables.assignedBy("INSERT INTO t SELECT a FROM s"));
+        assertEquals(Collections.emptySet(), assignedBy("INSERT INTO t VALUES (1)"));
+        assertEquals(Collections.emptySet(), assignedBy("INSERT INTO t SELECT a FROM s"));
         assertEquals(
                 Collections.emptySet(),
-                IntoVariables.assignedBy("SELECT * FROM (SELECT 1 a) x WHERE 'into v' = s"));
-        assertEquals(Collections.emptySet(), IntoVariables.assignedBy(null));
+                assignedBy("SELECT * FROM (SELECT 1 a) x WHERE 'into v' = s"));
+        assertEquals(Collections.emptySet(), assignedBy(null));
     }
 
     @Test
@@ -131,18 +167,18 @@ public class IntoVariablesTest {
     @Test
     public void aRoutineDefinitionAssignsNothing() {
         assertTrue(
-                IntoVariables.assignedBy(
+                assignedBy(
                                 "CREATE OR REPLACE FUNCTION f(p INT) RETURN INT AS a INT; b INT;"
                                         + " BEGIN SELECT 1 INTO a FROM db_root; SELECT 2 INTO b"
                                         + " FROM db_root; RETURN a + b; END;")
                         .isEmpty());
         assertTrue(
-                IntoVariables.assignedBy(
+                assignedBy(
                                 "create procedure p() as x int; begin select 1 into x from"
                                         + " db_root; end;")
                         .isEmpty());
         assertTrue(
-                IntoVariables.assignedBy(
+                assignedBy(
                                 "SELECT 1 FROM db_root; CREATE OR REPLACE PROCEDURE q() AS n INT;"
                                         + " BEGIN SELECT 1 INTO n FROM db_root; SELECT 2 INTO n"
                                         + " FROM db_root; END")
@@ -157,37 +193,35 @@ public class IntoVariablesTest {
     public void aStatementAfterARoutineAssignsAndDrops() {
         assertEquals(
                 names("V"),
-                IntoVariables.assignedBy(
+                assignedBy(
                         "CREATE PROCEDURE p() AS BEGIN NULL; END; SELECT 1 INTO v FROM db_root"));
         assertEquals(
                 names("W"),
-                IntoVariables.assignedBy(
+                assignedBy(
                         "CREATE FUNCTION f() RETURN INT AS LANGUAGE JAVA NAME 'A.f() return int';"
                                 + " SELECT 2 INTO w FROM db_root"));
         assertEquals(
                 names("Y"),
-                IntoVariables.assignedBy(
+                assignedBy(
                         "CREATE OR REPLACE PROCEDURE p() AS x INT := CASE WHEN 1 = 1 THEN 1"
                                 + " ELSE 2 END; BEGIN IF x = 1 THEN SELECT 1 INTO x FROM db_root;"
                                 + " END IF; LOOP EXIT; END LOOP; END; SELECT 3 INTO y FROM"
                                 + " db_root"));
         assertEquals(
                 names("Y"),
-                IntoVariables.assignedBy(
+                assignedBy(
                         "CREATE PROCEDURE p() IS PROCEDURE q() AS x INT; BEGIN SELECT 1 INTO x"
                                 + " FROM db_root; END; BEGIN q(); END p; SELECT 4 INTO y FROM"
                                 + " db_root"));
         assertEquals(
-                names("X"),
-                IntoVariables.droppedBy(
-                        "CREATE PROCEDURE p() AS BEGIN NULL; END; DROP VARIABLE x"));
+                names("X"), droppedBy("CREATE PROCEDURE p() AS BEGIN NULL; END; DROP VARIABLE x"));
         assertEquals(
                 names("V"),
-                IntoVariables.assignedIfFailed(
+                assignedIfFailed(
                         "CREATE PROCEDURE p() AS BEGIN NULL; END; SELECT 6 INTO v FROM db_root;"
                                 + " SELECT * FROM no_such"));
         assertTrue(
-                IntoVariables.assignedIfFailed(
+                assignedIfFailed(
                                 "CREATE PROCEDURE p() AS x INT; BEGIN SELECT 1 INTO x FROM"
                                         + " db_root; END")
                         .isEmpty());
@@ -198,9 +232,8 @@ public class IntoVariablesTest {
     public void aFailedStringMayHaveAssignedWhatItsStatementsAssign() {
         assertEquals(
                 Collections.singleton("V"),
-                IntoVariables.assignedIfFailed(
-                        "SELECT 42 INTO v FROM db_root; INSERT INTO t VALUES (1)"));
-        assertTrue(IntoVariables.assignedIfFailed("SELECT 42 INTO v FROM db_root").isEmpty());
-        assertTrue(IntoVariables.assignedIfFailed("SELECT 42 INTO v FROM db_root;").isEmpty());
+                assignedIfFailed("SELECT 42 INTO v FROM db_root; INSERT INTO t VALUES (1)"));
+        assertTrue(assignedIfFailed("SELECT 42 INTO v FROM db_root").isEmpty());
+        assertTrue(assignedIfFailed("SELECT 42 INTO v FROM db_root;").isEmpty());
     }
 }

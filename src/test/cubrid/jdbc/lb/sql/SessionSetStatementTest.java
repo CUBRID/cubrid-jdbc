@@ -491,6 +491,20 @@ public class SessionSetStatementTest {
                 only(SessionSetStatement.LOGIN_KEY), pins("CALL login(?, ?) ON CLASS db_user"));
     }
 
+    /**
+     * r9 m1: a backslash both readings agree on keeps what a string pins if it fails and a login's
+     * values, as the same text without it does.
+     */
+    @Test
+    public void aBackslashKeepsWhatAFailedStringPinsAndALoginsValues() {
+        assertEquals(
+                only("NAMES"),
+                parse("SET NAMES utf8; INSERT INTO paths VALUES ('C:\\temp')").getPinsIfFailed());
+        assertEquals(
+                SessionSetStatement.LOGIN_KEY,
+                parse("CALL login('dom\\user', ?) ON CLASS db_user").getBoundKey());
+    }
+
     @Test
     public void noOtherStatementNamesABoundKey() {
         assertNull(parse("CALL login('u', 'p') ON CLASS db_user").getBoundKey());

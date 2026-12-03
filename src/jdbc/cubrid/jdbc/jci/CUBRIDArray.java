@@ -159,6 +159,10 @@ class CUBRIDArray {
         } else if (obj instanceof byte[][]) {
             for (int i = 0; i < obj.length; i++)
                 if (obj[i] != null) obj[i] = ((byte[]) obj[i]).clone();
+        } else {
+            /* an Object[]: also a date collection widened for a zero date (see setElement) */
+            for (int i = 0; i < obj.length; i++)
+                if (obj[i] instanceof java.util.Date) obj[i] = ((java.util.Date) obj[i]).clone();
         }
 
         return obj;
@@ -173,6 +177,20 @@ class CUBRIDArray {
     }
 
     synchronized void setElement(int index, Object data) {
+        if (data != null && !internalArray.getClass().getComponentType().isInstance(data)) {
+            /*
+             * With zeroDateTimeBehavior=convertToString a zero date of a DATE, TIMESTAMP or
+             * DATETIME collection (with or without a time zone) is a String, which a Date[] or a
+             * Timestamp[] cannot hold (ArrayStoreException): the array becomes an Object[] that
+             * holds the dates and the zero date text. Any value the typed array cannot hold widens
+             * it the same way, but only that zero date text is such a value: every other element
+             * readData() gives is of the array's type, so the other collections keep their typed
+             * arrays.
+             */
+            Object[] widened = new Object[internalArray.length];
+            System.arraycopy(internalArray, 0, widened, 0, internalArray.length);
+            internalArray = widened;
+        }
         internalArray[index] = data;
     }
 }

@@ -1471,7 +1471,8 @@ public class UStatement implements AutoCloseable {
     public synchronized Date getDate(int index) {
         errorHandler = new UError(relatedConnection);
 
-        Object obj = beforeGetXXX(index);
+        /* the value as the server sent it: a zero date kept by convertToString is refused by it */
+        Object obj = beforeGetRaw(index);
         if (obj == null) return null;
 
         try {
@@ -1690,7 +1691,8 @@ public class UStatement implements AutoCloseable {
     public synchronized Time getTime(int index) {
         errorHandler = new UError(relatedConnection);
 
-        Object obj = beforeGetXXX(index);
+        /* the value as the server sent it: a zero date kept by convertToString is refused by it */
+        Object obj = beforeGetRaw(index);
         if (obj == null) return null;
 
         try {
@@ -1704,7 +1706,8 @@ public class UStatement implements AutoCloseable {
     public synchronized Timestamp getTimestamp(int index) {
         errorHandler = new UError(relatedConnection);
 
-        Object obj = beforeGetXXX(index);
+        /* the value as the server sent it: a zero date kept by convertToString is refused by it */
+        Object obj = beforeGetRaw(index);
         if (obj == null) return null;
 
         try {

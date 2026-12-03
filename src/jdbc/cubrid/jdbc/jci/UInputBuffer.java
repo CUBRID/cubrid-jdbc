@@ -333,7 +333,7 @@ class UInputBuffer {
         }
         cal.set(Calendar.MILLISECOND, 0);
 
-        return UDateTimeFields.ofDate(cal.getTimeInMillis(), year, month, day);
+        return UDateTimeFields.ofDate(cal.getTimeInMillis(), year, month, day, keepsZeroDate());
     }
 
     UDateTimeFields readTime() throws UJciException {
@@ -380,7 +380,16 @@ class UInputBuffer {
         cal.set(Calendar.MILLISECOND, 0);
 
         return UDateTimeFields.ofTimestamp(
-                cal.getTimeInMillis(), year, month, day, hour, minute, second);
+                cal.getTimeInMillis(), year, month, day, hour, minute, second, keepsZeroDate());
+    }
+
+    /*
+     * Whether a date read here keeps its zero date and shows it as it is (convertToString,
+     * UDateTimeFields.toSqlValue): given to the factory, so the value never changes afterwards.
+     */
+    private boolean keepsZeroDate() {
+        return uconn.getZeroDateTimeBehavior()
+                .equals(UConnection.ZERO_DATETIME_BEHAVIOR_CONVERT_TO_STRING);
     }
 
     UDateTimeTzFields readTimestamptz(int size) throws UJciException {
@@ -426,7 +435,15 @@ class UInputBuffer {
         cal.set(Calendar.MILLISECOND, millisecond);
 
         return UDateTimeFields.ofDatetime(
-                cal.getTimeInMillis(), year, month, day, hour, minute, second, millisecond);
+                cal.getTimeInMillis(),
+                year,
+                month,
+                day,
+                hour,
+                minute,
+                second,
+                millisecond,
+                keepsZeroDate());
     }
 
     UDateTimeTzFields readDatetimetz(int size) throws UJciException {

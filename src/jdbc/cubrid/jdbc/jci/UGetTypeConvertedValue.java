@@ -157,6 +157,8 @@ public abstract class UGetTypeConvertedValue {
     }
 
     public static Date getDate(Object data) throws UJciException {
+        refuseKeptZeroDate(data);
+        data = UDateTimeValue.sqlValueOf(data);
         if (data == null) return null;
         else if (data instanceof Date) return new Date(((Date) data).getTime());
         else if (data instanceof Timestamp) return new Date(((Timestamp) data).getTime());
@@ -289,6 +291,8 @@ public abstract class UGetTypeConvertedValue {
     }
 
     public static Time getTime(Object data) throws UJciException {
+        refuseKeptZeroDate(data);
+        data = UDateTimeValue.sqlValueOf(data);
         if (data == null) return null;
         else if (data instanceof Time) return new Time(((Time) data).getTime());
         else if (data instanceof String) {
@@ -302,6 +306,8 @@ public abstract class UGetTypeConvertedValue {
     }
 
     public static Timestamp getTimestamp(Object data) throws UJciException {
+        refuseKeptZeroDate(data);
+        data = UDateTimeValue.sqlValueOf(data);
         if (data == null) return null;
         else if (data instanceof Timestamp) return new Timestamp(((Timestamp) data).getTime());
         else if (data instanceof String) {
@@ -316,6 +322,7 @@ public abstract class UGetTypeConvertedValue {
     }
 
     public static Date getDate(Object data, TimeZone zone) throws UJciException {
+        refuseKeptZeroDate(data);
         if (data instanceof String) {
             return dateIn((String) data, zone);
         }
@@ -323,6 +330,7 @@ public abstract class UGetTypeConvertedValue {
     }
 
     public static Time getTime(Object data, TimeZone zone) throws UJciException {
+        refuseKeptZeroDate(data);
         if (data instanceof String) {
             return timeIn((String) data, zone);
         }
@@ -330,10 +338,24 @@ public abstract class UGetTypeConvertedValue {
     }
 
     public static Timestamp getTimestamp(Object data, TimeZone zone) throws UJciException {
+        refuseKeptZeroDate(data);
         if (data instanceof String) {
             return timestampIn((String) data, zone);
         }
         return getTimestamp(inZone(data, zone));
+    }
+
+    /*
+     * A zero date kept by zeroDateTimeBehavior=convertToString, which getObject and getString show as
+     * text, cannot be a java.sql date either: getDate, getTime and getTimestamp give
+     * ER_ILLEGAL_TIMESTAMP for it, as the default behavior does for a zero date. It is told by the
+     * value as the server sent it, not by the text, so a string value of a CHAR or VARCHAR is
+     * converted as before (ER_TYPE_CONVERSION when it is no date, "0000-00-00" too).
+     */
+    private static void refuseKeptZeroDate(Object data) throws UJciException {
+        if (data instanceof UDateTimeValue && ((UDateTimeValue) data).zeroDateText() != null) {
+            throw new UJciException(UErrorCode.ER_ILLEGAL_TIMESTAMP);
+        }
     }
 
     private static Object inZone(Object data, TimeZone zone) {

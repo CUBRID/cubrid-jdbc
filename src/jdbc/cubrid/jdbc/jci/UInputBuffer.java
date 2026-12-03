@@ -333,7 +333,7 @@ class UInputBuffer {
         }
         cal.set(Calendar.MILLISECOND, 0);
 
-        return keepZeroDate(UDateTimeFields.ofDate(cal.getTimeInMillis(), year, month, day));
+        return UDateTimeFields.ofDate(cal.getTimeInMillis(), year, month, day, keepsZeroDate());
     }
 
     UDateTimeFields readTime() throws UJciException {
@@ -379,21 +379,17 @@ class UInputBuffer {
         }
         cal.set(Calendar.MILLISECOND, 0);
 
-        return keepZeroDate(
-                UDateTimeFields.ofTimestamp(
-                        cal.getTimeInMillis(), year, month, day, hour, minute, second));
+        return UDateTimeFields.ofTimestamp(
+                cal.getTimeInMillis(), year, month, day, hour, minute, second, keepsZeroDate());
     }
 
     /*
-     * convertToString: the value keeps its zero date and shows it as it is
-     * (UDateTimeFields.toSqlValue).
+     * Whether a date read here keeps its zero date and shows it as it is (convertToString,
+     * UDateTimeFields.toSqlValue): given to the factory, so the value never changes afterwards.
      */
-    private UDateTimeFields keepZeroDate(UDateTimeFields fields) {
-        if (uconn.getZeroDateTimeBehavior()
-                .equals(UConnection.ZERO_DATETIME_BEHAVIOR_CONVERT_TO_STRING)) {
-            fields.keepZeroDate();
-        }
-        return fields;
+    private boolean keepsZeroDate() {
+        return uconn.getZeroDateTimeBehavior()
+                .equals(UConnection.ZERO_DATETIME_BEHAVIOR_CONVERT_TO_STRING);
     }
 
     UDateTimeTzFields readTimestamptz(int size) throws UJciException {
@@ -438,16 +434,16 @@ class UInputBuffer {
         }
         cal.set(Calendar.MILLISECOND, millisecond);
 
-        return keepZeroDate(
-                UDateTimeFields.ofDatetime(
-                        cal.getTimeInMillis(),
-                        year,
-                        month,
-                        day,
-                        hour,
-                        minute,
-                        second,
-                        millisecond));
+        return UDateTimeFields.ofDatetime(
+                cal.getTimeInMillis(),
+                year,
+                month,
+                day,
+                hour,
+                minute,
+                second,
+                millisecond,
+                keepsZeroDate());
     }
 
     UDateTimeTzFields readDatetimetz(int size) throws UJciException {

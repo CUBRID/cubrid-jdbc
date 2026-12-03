@@ -58,6 +58,7 @@ final class UDateTimeFields implements UDateTimeValue {
     static final LocalDate TIME_BASE_DATE = LocalDate.of(1970, 1, 1);
     private static final LocalDateTime ROUNDED_DATETIME = LocalDateTime.of(1, 1, 1, 0, 0, 0);
     private static final LocalDateTime ROUNDED_TIMESTAMP = LocalDateTime.of(1970, 1, 1, 0, 0, 0);
+    private static final String ZERO_DATE_TEXT = "0000-00-00";
 
     private final byte type;
     private final long epoch;
@@ -69,7 +70,7 @@ final class UDateTimeFields implements UDateTimeValue {
     private final int second;
     private final int millisecond;
     /* zeroDateTimeBehavior=convertToString: a zero date shows as it is, not as the rounded value */
-    private boolean keepsZeroDate;
+    private final boolean keepsZeroDate;
 
     private UDateTimeFields(
             byte type,
@@ -80,7 +81,8 @@ final class UDateTimeFields implements UDateTimeValue {
             int hour,
             int minute,
             int second,
-            int millisecond) {
+            int millisecond,
+            boolean keepsZeroDate) {
         this.type = type;
         this.epoch = epoch;
         this.year = year;
@@ -90,20 +92,39 @@ final class UDateTimeFields implements UDateTimeValue {
         this.minute = minute;
         this.second = second;
         this.millisecond = millisecond;
+        this.keepsZeroDate = keepsZeroDate;
     }
 
-    static UDateTimeFields ofDate(long epoch, int year, int month, int day) {
-        return new UDateTimeFields(UUType.U_TYPE_DATE, epoch, year, month, day, 0, 0, 0, 0);
+    static UDateTimeFields ofDate(long epoch, int year, int month, int day, boolean keepsZeroDate) {
+        return new UDateTimeFields(
+                UUType.U_TYPE_DATE, epoch, year, month, day, 0, 0, 0, 0, keepsZeroDate);
     }
 
     static UDateTimeFields ofTime(long epoch, int hour, int minute, int second) {
-        return new UDateTimeFields(UUType.U_TYPE_TIME, epoch, 0, 0, 0, hour, minute, second, 0);
+        return new UDateTimeFields(
+                UUType.U_TYPE_TIME, epoch, 0, 0, 0, hour, minute, second, 0, false);
     }
 
     static UDateTimeFields ofTimestamp(
-            long epoch, int year, int month, int day, int hour, int minute, int second) {
+            long epoch,
+            int year,
+            int month,
+            int day,
+            int hour,
+            int minute,
+            int second,
+            boolean keepsZeroDate) {
         return new UDateTimeFields(
-                UUType.U_TYPE_TIMESTAMP, epoch, year, month, day, hour, minute, second, 0);
+                UUType.U_TYPE_TIMESTAMP,
+                epoch,
+                year,
+                month,
+                day,
+                hour,
+                minute,
+                second,
+                0,
+                keepsZeroDate);
     }
 
     static UDateTimeFields ofDatetime(
@@ -114,9 +135,19 @@ final class UDateTimeFields implements UDateTimeValue {
             int hour,
             int minute,
             int second,
-            int millisecond) {
+            int millisecond,
+            boolean keepsZeroDate) {
         return new UDateTimeFields(
-                UUType.U_TYPE_DATETIME, epoch, year, month, day, hour, minute, second, millisecond);
+                UUType.U_TYPE_DATETIME,
+                epoch,
+                year,
+                month,
+                day,
+                hour,
+                minute,
+                second,
+                millisecond,
+                keepsZeroDate);
     }
 
     static UDateTimeFields of(java.util.Date value, byte type, TimeZone zone) {
@@ -131,14 +162,22 @@ final class UDateTimeFields implements UDateTimeValue {
         int second = c.get(Calendar.SECOND);
         switch (type) {
             case UUType.U_TYPE_DATE:
-                return ofDate(epoch, year, month, day);
+                return ofDate(epoch, year, month, day, false);
             case UUType.U_TYPE_TIME:
                 return ofTime(epoch, hour, minute, second);
             case UUType.U_TYPE_TIMESTAMP:
-                return ofTimestamp(epoch, year, month, day, hour, minute, second);
+                return ofTimestamp(epoch, year, month, day, hour, minute, second, false);
             default:
                 return ofDatetime(
-                        epoch, year, month, day, hour, minute, second, c.get(Calendar.MILLISECOND));
+                        epoch,
+                        year,
+                        month,
+                        day,
+                        hour,
+                        minute,
+                        second,
+                        c.get(Calendar.MILLISECOND),
+                        false);
         }
     }
 
@@ -158,16 +197,14 @@ final class UDateTimeFields implements UDateTimeValue {
         return hasDate() && year == 0 && month == 0 && day == 0;
     }
 
-    void keepZeroDate() {
-        keepsZeroDate = true;
-    }
-
     /*
      * The zero date as text, in the form Timestamp.toString() and Date.toString() give a value:
-     * "0000-00-00" for a DATE, "0000-00-00 hh:mm:ss.f" for the others. Null when this is no zero
-     * date kept by convertToString.
+     * "0000-00-00" for a DATE, "0000-00-00 hh:mm:ss.f" for a TIMESTAMP or a DATETIME (a value with
+     * a time zone adds " " and the zone, UDateTimeTzFields). Null when this is no zero date kept by
+     * convertToString.
      */
-    String zeroDateText() {
+    @Override
+    public String zeroDateText() {
         if (!keepsZeroDate || !isZeroDate()) {
             return null;
         }
@@ -187,8 +224,6 @@ final class UDateTimeFields implements UDateTimeValue {
                 second,
                 fraction);
     }
-
-    static final String ZERO_DATE_TEXT = "0000-00-00";
 
     @Override
     public Object toSqlValue() {
@@ -215,7 +250,16 @@ final class UDateTimeFields implements UDateTimeValue {
             return zero;
         }
         return new UDateTimeFields(
-                        type, epochIn(zone), year, month, day, hour, minute, second, millisecond)
+                        type,
+                        epochIn(zone),
+                        year,
+                        month,
+                        day,
+                        hour,
+                        minute,
+                        second,
+                        millisecond,
+                        false)
                 .toSqlValue();
     }
 

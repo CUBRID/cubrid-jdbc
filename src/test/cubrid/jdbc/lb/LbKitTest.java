@@ -635,6 +635,86 @@ public class LbKitTest {
     }
 
     /**
+     * r9 m7: in autocommit on a displaced write leg, a CallableStatement run again commits first
+     * only what its own last run left open, as core's execute() does ({@code if (!completed)
+     * complete()}). An autocommit UPDATE ended that run, and another CALL's transaction is open: it
+     * stays open with its result set, whether the master is back or not.
+     */
+    @Test
+    public void aCallRunAgainLeavesAnotherCallsTransactionOpenWithTheMasterBack() throws Exception {
+        assertACallRunAgainLeavesAnotherCallsTransactionOpen(true);
+    }
+
+    @Test
+    public void aCallRunAgainLeavesAnotherCallsTransactionOpenWithTheMasterDown() throws Exception {
+        assertACallRunAgainLeavesAnotherCallsTransactionOpen(false);
+    }
+
+    private void assertACallRunAgainLeavesAnotherCallsTransactionOpen(final boolean masterBack)
+            throws Exception {
+        final LoadBalanceConnection conn = onTheAlternativeWriteBroker();
+        final CallableStatement cs1 = conn.prepareCall("CALL p1()");
+        cs1.execute();
+        conn.createStatement().executeUpdate("UPDATE t SET a = 2"); // ends cs1's run
+        final ResultSet rs = conn.prepareCall("CALL q()").executeQuery();
+        assertTrue(rs.next());
+        if (masterBack) {
+            kit.brokerBack(kit.rw(1));
+        }
+
+        final int mark = kit.server.requests().size();
+        cs1.execute();
+
+        final List<KitServer.Request> sent = kit.server.requests();
+        for (KitServer.Request each : sent.subList(mark, sent.size())) {
+            assertTrue(sent.subList(mark, sent.size()).toString(), !"COMMIT".equals(each.what));
+        }
+        assertTrue("the other CALL's result set stays open", !rs.isClosed());
+        assertTrue(rs.next());
+        assertEquals(kit.rw(2), conn.getCurrentRwEndpoint().getId());
+    }
+
+    /**
+     * ISSUE-42 with the transaction ends counted: a CallableStatement whose own run is still open
+     * commits it before it runs again, so the write leg returns to the master.
+     */
+    @Test
+    public void aCallRunAgainCommitsItsOwnOpenRunForTheFailback() throws Exception {
+        final LoadBalanceConnection conn = onTheAlternativeWriteBroker();
+        final CallableStatement cs = conn.prepareCall("CALL p1()");
+        cs.execute();
+        kit.brokerBack(kit.rw(1));
+
+        final int mark = kit.server.requests().size();
+        cs.execute();
+
+        final List<KitServer.Request> sent = kit.server.requests();
+        final String what = sent.subList(mark, sent.size()).toString();
+        assertEquals(what, kit.rw(2), sent.get(mark).endpoint);
+        assertEquals(what, "COMMIT", sent.get(mark).what);
+        assertEquals(kit.rw(1), conn.getCurrentRwEndpoint().getId());
+    }
+
+    /**
+     * An autocommit session whose write leg failed over to node 2, with the failback probed at
+     * once.
+     */
+    private LoadBalanceConnection onTheAlternativeWriteBroker() throws SQLException {
+        final LoadBalanceConnection conn =
+                kit.open("readWeight=slave:1", "writeFailbackProbeIntervalMs", Integer.valueOf(0));
+        final Statement st = conn.createStatement();
+        kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
+        try {
+            st.executeUpdate("UPDATE t SET a = 1");
+        } catch (SQLException moved) {
+            // the write leg moves to node 2
+        }
+        st.executeUpdate("UPDATE t SET a = 1");
+        assertEquals(kit.rw(2), conn.getCurrentRwEndpoint().getId());
+        return conn;
+    }
+
+    /**
      * r5 m17: reads that share the write connection (a master-role session, or one whose read
      * brokers all failed) prepare there. A prepare that times out fails as core's does, with -21031
      * from prepareStatement, and the session is closed.

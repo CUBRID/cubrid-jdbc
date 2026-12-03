@@ -74,7 +74,11 @@ public class KitStatement extends CUBRIDStatement {
     @Override
     public int executeUpdate(final String sql) throws SQLException {
         execute(sql);
-        return exec.updateCount();
+        final int count = exec.updateCount();
+        // Core's executeUpdate ends with complete(), whose last step is the autocommit commit: it
+        // completes the connection's statements and reports the end to the session (r9 m7).
+        exec.conn.autoCommit();
+        return count;
     }
 
     @Override

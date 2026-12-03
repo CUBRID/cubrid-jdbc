@@ -193,6 +193,9 @@ public class LoadBalanceConnection extends CUBRIDConnection {
     // ours.
     private final Set<Connection> ownedLegs =
             Collections.newSetFromMap(new ConcurrentHashMap<Connection, Boolean>());
+    // The transaction ends those legs reported, counted there without a lock: a CallableStatement
+    // run again commits its last run only if none ended since (r9 m7).
+    private final AtomicLong legTransactionEnds = new AtomicLong();
     // Ends pass between legs both ways, each inside the ending leg's lock. A second thread passing
     // one at the same time skips it rather than wait for a leg the first may hold.
     private final ReentrantLock legEndLock = new ReentrantLock();
@@ -2243,8 +2246,9 @@ public class LoadBalanceConnection extends CUBRIDConnection {
                         return getPhysicalConnForCmd(SessionLeg.RW);
                     }
 
-                    public Connection forRun(final boolean ranBefore) throws SQLException {
-                        if (ranBefore) {
+                    public Connection forRun(final boolean ranBefore, final long endsAtRun)
+                            throws SQLException {
+                        if (ranBefore && endsAtRun == legTransactionEnds.get()) {
                             commitWhatHoldsTheFailback();
                         }
                         final Endpoint endpoint = routeStatement(RouteTarget.TO_READ_WRITE, sql);
@@ -2253,6 +2257,10 @@ public class LoadBalanceConnection extends CUBRIDConnection {
                         } catch (SQLException e) {
                             throw closedOr(e);
                         }
+                    }
+
+                    public long transactionEnds() {
+                        return legTransactionEnds.get();
                     }
 
                     public CallableStatement prepare(final Connection leg) throws SQLException {
@@ -2280,7 +2288,8 @@ public class LoadBalanceConnection extends CUBRIDConnection {
      * In autocommit core commits what a CallableStatement's run left open as the first step of its
      * next run, and leaves the alternative host at that commit. Here the failback is attempted
      * before the physical statement runs, so that commit is sent first - only while the write leg
-     * is displaced and reports a transaction, which is when a failback waits on it.
+     * is displaced and reports a transaction, which is when a failback waits on it. The caller
+     * sends it only while that run is still open: no transaction has ended since.
      */
     private void commitWhatHoldsTheFailback() throws SQLException {
         if (sessionState.isAutoCommit()
@@ -3108,6 +3117,7 @@ public class LoadBalanceConnection extends CUBRIDConnection {
      */
     @Override
     protected void legTransactionEnding(final CUBRIDConnection leg, final boolean commit) {
+        legTransactionEnds.incrementAndGet();
         if (!isWriteLeg(leg)) {
             if (!commit) {
                 // A failure rolls back only in autocommit; any other rollback here is LB's own.

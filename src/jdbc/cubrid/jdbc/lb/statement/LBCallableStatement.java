@@ -106,14 +106,25 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
         /**
          * The write leg a run of the CALL goes to, by the step every statement takes before it
          * runs: the failback is attempted, and the route is logged and counted. A statement that
-         * {@code ranBefore} first has what that run left open in autocommit committed, as core
-         * commits it at the next run, so that it does not hold the failback.
+         * {@code ranBefore}, with no transaction ended since ({@code endsAtRun}), first has what
+         * that run left open in autocommit committed, as core commits it at the next run, so that
+         * it does not hold the failback. Once a transaction ended, core completed the run, and an
+         * open transaction is another statement's (r9 m7).
          *
          * @param ranBefore whether this statement ran before
+         * @param endsAtRun {@link #transactionEnds()} as that run started
          * @return the write leg
          * @throws SQLException if the commit or the leg fails
          */
-        Connection forRun(boolean ranBefore) throws SQLException;
+        Connection forRun(boolean ranBefore, long endsAtRun) throws SQLException;
+
+        /**
+         * How many transactions have ended on the session's legs, as core reports them. Asks no
+         * server.
+         *
+         * @return the count
+         */
+        long transactionEnds();
 
         /**
          * Prepares the CALL on {@code leg}, as the application's prepareCall did.
@@ -145,6 +156,9 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
     private boolean inStep = true;
     // Whether the physical statement has run: in autocommit a CALL leaves its transaction open.
     private boolean ran;
+    // WriteLeg.transactionEnds() as the last run started. Core completes the run, and commits it,
+    // when a transaction ends, as executeInsert does at its own end.
+    private long endsAtRun;
     // What core's wasNull() said after the last OUT value read: core keeps it on the statement,
     // across its reconnect, and a read that fails leaves it.
     private boolean lastWasNull;
@@ -255,7 +269,7 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
         if (forRun && valuesGoToOtherLegs) {
             statementDelegate.runsWith(parameterBinder.runOf(sql, true));
         }
-        final Connection now = forRun ? writeLeg.forRun(ran) : writeLeg.now();
+        final Connection now = forRun ? writeLeg.forRun(ran, endsAtRun) : writeLeg.now();
         if (now != leg || !inStep) {
             inStep = false; // prepared again if this does not finish
             ran = false;
@@ -269,6 +283,9 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
             parameterBinder.replay(call);
             statementDelegate.applyStmtProps(call);
             inStep = true;
+        }
+        if (forRun) {
+            endsAtRun = writeLeg.transactionEnds();
         }
 
         return call;

@@ -47,6 +47,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Properties;
 import java.util.concurrent.Executors;
 import org.junit.After;
 import org.junit.Test;
@@ -142,7 +143,8 @@ public class LbKitTest {
         assertEquals(
                 Collections.<String>emptyList(),
                 kit.unrequestedExecutions(
-                        Arrays.asList("UPDATE t SET a = 2", "UPDATE t SET a = 3")));
+                        Arrays.asList(
+                                "SELECT a FROM t", "UPDATE t SET a = 2", "UPDATE t SET a = 3")));
         assertEquals(Collections.<String>emptyList(), kit.legLeaks());
     }
 
@@ -163,11 +165,45 @@ public class LbKitTest {
 
         assertEquals(
                 Collections.<String>emptyList(),
-                kit.unrequestedExecutions(Arrays.asList("CALL login('alice')")));
+                kit.unrequestedExecutions(
+                        Arrays.asList(
+                                "CALL login('alice')",
+                                "CALL login('u', 'pw') ON CLASS db_user",
+                                "CALL login(CLASS db_user, 'v', 'pw')",
+                                "CALL dba.login('w', 'pw') ON CLASS db_user",
+                                "SELECT a FROM t")));
         assertEquals(0, kit.runs(kit.ro(2), "CALL login('alice')"));
         assertEquals(1, kit.runs(kit.ro(2), "CALL login('u', 'pw') ON CLASS db_user"));
         assertEquals(1, kit.runs(kit.ro(2), "CALL login(CLASS db_user, 'v', 'pw')"));
         assertEquals(1, kit.runs(kit.ro(2), "CALL dba.login('w', 'pw') ON CLASS db_user"));
+    }
+
+    /**
+     * r9 m22: I3 counts a listed session statement the application's calls did not run, and a read
+     * the application did not send. Here a leg the test opens itself runs them.
+     */
+    @Test
+    public void unrequestedExecutionsCountsWhatTheApplicationsCallsDidNotRun() throws Exception {
+        final Connection leg =
+                kit.server.getConnection(
+                        "jdbc:cubrid:" + kit.ro(1) + ":kitdb:::", new Properties());
+        try {
+            final Statement st = leg.createStatement();
+            st.execute("SET NAMES euckr");
+            st.execute("SELECT s1.NEXT_VALUE");
+        } finally {
+            leg.close();
+        }
+
+        assertEquals(
+                Arrays.asList(
+                        "SET NAMES euckr ran 1 times, sent 0",
+                        "SELECT s1.NEXT_VALUE ran 1 times, sent 0"),
+                kit.unrequestedExecutions(Collections.<String>emptyList()));
+        assertEquals(
+                Arrays.asList("SELECT s1.NEXT_VALUE ran 1 times, sent 0"),
+                kit.unrequestedExecutions(
+                        Collections.<String>emptyList(), Arrays.asList("SET NAMES euckr")));
     }
 
     /**

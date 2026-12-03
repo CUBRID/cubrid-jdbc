@@ -41,6 +41,7 @@ import cubrid.jdbc.lb.sql.ReplayList;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -175,20 +176,27 @@ public final class LbKit implements AutoCloseable {
     }
 
     /**
-     * I3 — no unrequested execution: a statement runs no more often than the application sent it.
-     * Reads may run again after a failure, and the session statements of the closed list ({@link
-     * ReplayList}) are replayed by design, so they are not counted.
+     * I3 — no unrequested execution: a statement runs no more often than the application sent it. A
+     * session statement of the closed list ({@link ReplayList}) that the application's calls ran is
+     * replayed by design, so it is not counted; one they did not run is (r9 m22). A failed request
+     * is not counted: a read run again after one counts once.
      *
      * @param sent the statements the application sent, one entry per execution
+     * @param ranInside the listed statements the application's calls ran inside strings of {@code
+     *     sent}, by core's rules: {@code execute} runs every statement of a string, any other call
+     *     and a CallableStatement the first, and text inside a literal is no statement
      */
-    public List<String> unrequestedExecutions(final Collection<String> sent) {
+    public List<String> unrequestedExecutions(
+            final Collection<String> sent, final Collection<String> ranInside) {
         final Map<String, Integer> ran = new LinkedHashMap<String, Integer>();
         for (KitServer.Request r : server.requests()) {
             if (r.code != 0) {
                 continue;
             }
             final String text = executedText(r.what);
-            if (text == null || isReplayable(text)) {
+            if (text == null
+                    || ReplayList.allows(text)
+                            && (asked(text, sent) > 0 || asked(text, ranInside) > 0)) {
                 continue;
             }
             final Integer n = ran.get(text);
@@ -196,17 +204,27 @@ public final class LbKit implements AutoCloseable {
         }
         final List<String> extra = new ArrayList<String>();
         for (Map.Entry<String, Integer> e : ran.entrySet()) {
-            int asked = 0;
-            for (String s : sent) {
-                if (e.getKey().equals(s) || e.getKey().startsWith(s + " [")) {
-                    asked++;
-                }
-            }
+            final int asked = asked(e.getKey(), sent);
             if (e.getValue() > asked) {
                 extra.add(e.getKey() + " ran " + e.getValue() + " times, sent " + asked);
             }
         }
         return extra;
+    }
+
+    /** I3 for statements none of which runs a listed statement inside a string. */
+    public List<String> unrequestedExecutions(final Collection<String> sent) {
+        return unrequestedExecutions(sent, Collections.<String>emptyList());
+    }
+
+    private static int asked(final String text, final Collection<String> sent) {
+        int n = 0;
+        for (String s : sent) {
+            if (text.equals(s) || text.startsWith(s + " [")) {
+                n++;
+            }
+        }
+        return n;
     }
 
     /** How many times {@code endpointId} ran {@code sql} without an error. */
@@ -223,15 +241,12 @@ public final class LbKit implements AutoCloseable {
     private static String executedText(final String what) {
         for (String verb : new String[] {"EXECUTE ", "CALL ", "BATCH "}) {
             if (what.startsWith(verb)) {
-                return what.substring(verb.length());
+                final String text = what.substring(verb.length());
+                // A batch is recorded as its entry count and the entries joined by "; ".
+                return "BATCH ".equals(verb) ? text.substring(text.indexOf(' ') + 1) : text;
             }
         }
         return null;
-    }
-
-    private static boolean isReplayable(final String text) {
-        return text.trim().toUpperCase(java.util.Locale.ROOT).startsWith("SELECT")
-                || ReplayList.allows(text);
     }
 
     @Override

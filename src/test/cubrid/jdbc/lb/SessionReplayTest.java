@@ -136,6 +136,20 @@ public class SessionReplayTest {
 
         st.execute("UPDATE t SET a = 4; SET TIMEZONE 'Asia/Tokyo'");
         assertEquals(1, kit.runs(ro, "SET TIMEZONE 'Asia/Tokyo'"));
+        assertEquals(
+                Collections.<String>emptyList(),
+                kit.unrequestedExecutions(
+                        Arrays.asList(
+                                "SELECT a FROM t",
+                                "SELECT 1 INTO v FROM db_root",
+                                "UPDATE t SET a = 1; SET TIMEZONE 'Asia/Tokyo'",
+                                "SELECT a FROM t; SET NAMES euckr",
+                                "UPDATE t SET a = 2; SET TRANSACTION LOCK TIMEOUT 7",
+                                "UPDATE t SET a = 3; DROP VARIABLE v",
+                                "SELECT v FROM db_root",
+                                "UPDATE t SET a = 5; SET TIMEZONE 'Asia/Seoul'",
+                                "UPDATE t SET a = 4; SET TIMEZONE 'Asia/Tokyo'"),
+                        Arrays.asList("SET TIMEZONE 'Asia/Tokyo'")));
     }
 
     /**
@@ -153,6 +167,13 @@ public class SessionReplayTest {
         assertEquals(1, kit.runs(kit.rw(1), "CALL p(); SET TIMEZONE 'Asia/Tokyo'"));
         assertEquals(0, kit.runs(ro, "SET TIMEZONE 'Asia/Tokyo'"));
         assertEquals(0, kit.runs(ro, "SET NAMES euckr"));
+        assertEquals(
+                Collections.<String>emptyList(),
+                kit.unrequestedExecutions(
+                        Arrays.asList(
+                                "SELECT a FROM t",
+                                "CALL p(); SET TIMEZONE 'Asia/Tokyo'",
+                                "CALL p(); SET NAMES euckr")));
     }
 
     /**
@@ -171,6 +192,13 @@ public class SessionReplayTest {
         st.executeQuery("SELECT a FROM t").close();
         assertEquals(0, kit.runs(ro, "SET OPTIMIZATION LEVEL 2"));
         assertEquals(Collections.<String>emptySet(), conn.getSessionState().getReadPinReasons());
+        assertEquals(
+                Collections.<String>emptyList(),
+                kit.unrequestedExecutions(
+                        Arrays.asList(
+                                "SELECT a FROM t",
+                                "SELECT a FROM t WHERE b = 'z\\''; SET OPTIMIZATION LEVEL 2; -- '",
+                                "SELECT a FROM t")));
     }
 
     private static void run(final Statement st, final List<String> sqls, final List<String> sent)

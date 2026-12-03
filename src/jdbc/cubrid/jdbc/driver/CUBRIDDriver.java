@@ -106,9 +106,10 @@ public class CUBRIDDriver implements Driver {
                     "^jdbc:cubrid(-oracle|-mysql)?(:loadbalance)?://", Pattern.CASE_INSENSITIVE);
 
     // Also after a ';', which ends an option value in core (ConnectionProperties.setProperties).
-    // The value runs to an '&' that starts another option: a '&' it holds is masked with it.
+    // The value runs to an '&' that starts another option: a '&' or a line break it holds is masked
+    // with it.
     private static final Pattern TRUST_STORE_PASSWORD =
-            Pattern.compile("(?i)([?&;]truststorepassword=)(?:(?!&[a-z_][a-z0-9_]*=).)*");
+            Pattern.compile("(?is)([?&;]truststorepassword=)(?:(?!&[a-z_][a-z0-9_]*=).)*");
     private int conn_count = 0;
 
     /**

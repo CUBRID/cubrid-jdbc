@@ -37,12 +37,16 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import cubrid.jdbc.driver.CUBRIDDriver.UrlMode;
+import cubrid.jdbc.jci.UUnreachableHostList;
 import java.sql.SQLException;
 import java.util.Properties;
 import org.junit.Before;
 import org.junit.Test;
 
 public class CUBRIDDriverUrlModeTest {
+
+    // The line terminators of java.util.regex, which '.' matches only with DOTALL (r9 m16).
+    private static final String[] LINE_BREAKS = {"\n", "\r", "\r\n", "\u0085", " ", " "};
 
     private CUBRIDDriver driver;
 
@@ -328,6 +332,74 @@ public class CUBRIDDriverUrlModeTest {
                 "jdbc:cubrid://h:1/db:u:********:?trustStorePassword=********&charSet=utf-8",
                 CUBRIDDriver.maskUriUrlPassword(
                         "jdbc:cubrid://h:1/db:u:pw:?trustStorePassword=t&p&charSet=utf-8", null));
+        // r9 m16: and so is a line break.
+        for (String lineBreak : LINE_BREAKS) {
+            assertEquals(
+                    "jdbc:cubrid://h:1/db:u:********:?trustStorePassword=********&charSet=utf-8",
+                    CUBRIDDriver.maskUriUrlPassword(
+                            "jdbc:cubrid://h:1/db:u:pw:?trustStorePassword=t"
+                                    + lineBreak
+                                    + "p&charSet=utf-8",
+                            null));
+        }
+    }
+
+    /**
+     * r9 m16: whatever character a trustStorePassword holds, the URL reported for it shows none of
+     * the value core reads, and the option after it stays as written.
+     */
+    @Test
+    public void noCharacterOfATrustStorePasswordShowsInTheReportedUrl() throws SQLException {
+        StringBuilder chars = new StringBuilder("\u0085   ﻿");
+        for (char c = 0; c < 0x80; c++) {
+            chars.append(c);
+        }
+        for (int i = 0; i < chars.length(); i++) {
+            String options = "?trustStorePassword=Zq7x" + chars.charAt(i) + "Wv3y&charSet=utf-8";
+            ConnectionProperties core = new ConnectionProperties();
+            core.setProperties(options);
+            String value = core.trustStorePassword.getValueAsString();
+            String reported =
+                    CUBRIDDriver.maskUriUrlPassword("jdbc:cubrid://h:1/db:u:pw:" + options, null);
+
+            String what = "U+" + Integer.toHexString(chars.charAt(i)) + " " + reported;
+            assertTrue(what, value.startsWith("Zq7x"));
+            assertFalse(what, reported.contains(value));
+            assertFalse(what, reported.contains("Wv3y"));
+            assertTrue(what, reported.endsWith("?trustStorePassword=********&charSet=utf-8"));
+        }
+    }
+
+    /**
+     * r9 m16: a connect quotes its URL in its errors and sends it to the broker. A classic URL, a
+     * single-node URI URL and a load-balance URL hide all of a trustStorePassword that holds a line
+     * break. Nothing listens on these ports.
+     */
+    @Test
+    public void aConnectQuotesNoPartOfATrustStorePasswordWithALineBreak() {
+        String[] urls = {
+            "jdbc:cubrid:127.0.0.1:1:db:u:pw:",
+            "jdbc:cubrid://127.0.0.1:1/db:u:pw:",
+            "jdbc:cubrid:loadbalance://127.0.0.1:1:2/db:u:pw:",
+        };
+        try {
+            for (String url : urls) {
+                for (String lineBreak : LINE_BREAKS) {
+                    String each = url + "?trustStorePassword=ab" + lineBreak + "Zq7x&charSet=utf-8";
+                    try {
+                        driver.connect(each, new Properties()).close();
+                        fail("nothing listens there: " + each);
+                    } catch (SQLException e) {
+                        String message = String.valueOf(e.getMessage());
+                        assertTrue(message, message.contains("=********&charSet=utf-8]"));
+                        assertFalse(message, message.contains("Zq7x"));
+                    }
+                }
+            }
+        } finally {
+            UUnreachableHostList.getInstance().remove("127.0.0.1:1");
+            UUnreachableHostList.getInstance().remove("127.0.0.1:2");
+        }
     }
 
     /**
@@ -560,6 +632,9 @@ public class CUBRIDDriverUrlModeTest {
             {"jdbc:cubrid:loadbalance://h:9:testdb:dba:Pa?zz=Q9x:", "Q9x"},
             {"jdbc:cubrid://h1:99999/db:dba:pw:?trustStorePassword=ab&Zq7x", "Zq7x"},
             {"jdbc:cubrid:loadbalance://h1:99999/db:dba:pw:?trustStorePassword=ab&Zq7x", "Zq7x"},
+            // r9 m16: a line break in a trustStorePassword
+            {"jdbc:cubrid://h1:99999/db:dba:pw:?trustStorePassword=ab\nZq7x&cd", "Zq7x"},
+            {"jdbc:cubrid:loadbalance://h1:99999/db:dba:pw:?trustStorePassword=ab Zq7x", "Zq7x"},
         };
         for (String[] each : urls) {
             try {

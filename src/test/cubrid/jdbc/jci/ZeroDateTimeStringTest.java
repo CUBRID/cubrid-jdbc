@@ -38,6 +38,11 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import cubrid.jdbc.driver.ConnectionProperties;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.sql.Date;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -51,7 +56,7 @@ import org.junit.Test;
  * zero date is told by the value as the server sent it, so a string "0000-00-00" converts as before
  * (ER_TYPE_CONVERSION). A date collection with a zero date is an Object[] that holds the dates and
  * the text. The flag is given to the factory (ofDate, ofTimestamp, ofDatetime), so a value never
- * changes after it is made.
+ * changes after it is made: UInputBuffer gives it for a value read on a convertToString connection.
  */
 public class ZeroDateTimeStringTest {
     private static final TimeZone SEOUL = TimeZone.getTimeZone("Asia/Seoul");
@@ -86,6 +91,8 @@ public class ZeroDateTimeStringTest {
     public void otherValuesAreUnchanged() {
         Object rounded = UDateTimeFields.ofDate(0, 0, 0, 0, false).toSqlValue();
         assertTrue("without convertToString a zero date rounds", rounded instanceof Date);
+        rounded = UDateTimeFields.ofTimestamp(0, 0, 0, 0, 0, 0, 0, false).toSqlValue(SEOUL);
+        assertTrue("in a time zone too", rounded instanceof Timestamp);
 
         Object value = UDateTimeFields.ofDate(86400000L, 1970, 1, 2, true).toSqlValue();
         assertTrue("a date that is not zero stays a java.sql.Date", value instanceof Date);
@@ -98,15 +105,21 @@ public class ZeroDateTimeStringTest {
         UDateTimeFields date = UDateTimeFields.ofDate(0, 0, 0, 0, true);
         UDateTimeFields timestamp = UDateTimeFields.ofTimestamp(0, 0, 0, 0, 0, 0, 0, true);
         UDateTimeFields datetime = UDateTimeFields.ofDatetime(0, 0, 0, 0, 12, 34, 56, 0, true);
-        UDateTimeTzFields withZone = timestamp.atTimezone("Asia/Seoul KST");
+        Object[] kept = {
+            date,
+            timestamp,
+            datetime,
+            timestamp.atTimezone("Asia/Seoul KST"),
+            datetime.atTimezone("UTC")
+        };
 
-        expectIllegalTimestamp(() -> UGetTypeConvertedValue.getDate(date));
-        expectIllegalTimestamp(() -> UGetTypeConvertedValue.getTimestamp(timestamp));
-        expectIllegalTimestamp(() -> UGetTypeConvertedValue.getTime(datetime));
-        expectIllegalTimestamp(() -> UGetTypeConvertedValue.getTimestamp(withZone));
-        expectIllegalTimestamp(() -> UGetTypeConvertedValue.getDate(date, SEOUL));
-        expectIllegalTimestamp(() -> UGetTypeConvertedValue.getTimestamp(datetime, SEOUL));
-        expectIllegalTimestamp(() -> UGetTypeConvertedValue.getTimestamp(withZone, SEOUL));
+        /* each of getDate, getTime and getTimestamp, with and without a time zone, each value */
+        for (Object value : kept) {
+            Getter[] getters = typedGetters(value);
+            for (int i = 0; i < getters.length; i++) {
+                expectIllegalTimestamp(value + ", getter " + i, getters[i]);
+            }
+        }
 
         /* a value that is not kept converts as before */
         assertEquals(
@@ -120,11 +133,19 @@ public class ZeroDateTimeStringTest {
 
     @Test
     public void aStringIsConvertedAsBefore() throws UJciException {
-        /* the zero date is told by the value, not by the text: a string converts as before */
-        expectTypeConversion(() -> UGetTypeConvertedValue.getDate("0000-00-00"));
-        expectTypeConversion(() -> UGetTypeConvertedValue.getTime("0000-00-00 00:00:00.0"));
-        expectTypeConversion(() -> UGetTypeConvertedValue.getTimestamp("0000-00-00 00:00:00.0"));
-        expectTypeConversion(() -> UGetTypeConvertedValue.getDate("0000-00-00", SEOUL));
+        /*
+         * the zero date is told by the value, not by the text: a string converts as before, the text
+         * convertToString gives too (a CHAR or VARCHAR value can hold it)
+         */
+        String[] texts = {
+            "0000-00-00", "0000-00-00 00:00:00.0", "0000-00-00 12:34:56.5 Asia/Seoul KST"
+        };
+        for (String text : texts) {
+            Getter[] getters = typedGetters(text);
+            for (int i = 0; i < getters.length; i++) {
+                expectTypeConversion(text + ", getter " + i, getters[i]);
+            }
+        }
         expectTypeConversion(() -> UGetTypeConvertedValue.getDate("2020-13-01"));
         assertEquals("2020-01-02", UGetTypeConvertedValue.getDate("2020-01-02").toString());
 
@@ -197,25 +218,135 @@ public class ZeroDateTimeStringTest {
                 props.getZeroDateTimeBehavior());
     }
 
+    @Test
+    public void aZeroDateFromTheServerIsKeptOnlyUnderConvertToString() throws Exception {
+        final String keep = UConnection.ZERO_DATETIME_BEHAVIOR_CONVERT_TO_STRING;
+
+        /* UInputBuffer gives the flag of the connection to the factory */
+        UDateTimeFields date = reply(keep, 0, 0, 0).readDate();
+        assertEquals("0000-00-00", date.toSqlValue());
+        expectIllegalTimestamp(() -> UGetTypeConvertedValue.getDate(date));
+        assertEquals(
+                "0000-00-00 00:00:00.0",
+                reply(keep, 0, 0, 0, 0, 0, 0).readTimestamp(false).toSqlValue());
+        assertEquals(
+                "0000-00-00 12:34:56.5",
+                reply(keep, 0, 0, 0, 12, 34, 56, 500).readDatetime(false).toSqlValue());
+        assertEquals(
+                "0000-00-00 00:00:00.0 Asia/Seoul KST",
+                replyWithZone(keep, "Asia/Seoul KST", 0, 0, 0, 0, 0, 0)
+                        .readTimestamptz(2 * 6 + "Asia/Seoul KST".length() + 1)
+                        .toSqlValue());
+
+        /* a date that is not zero, and a TIME, which has no date, are not kept */
+        assertNull(reply(keep, 2020, 1, 2).readDate().zeroDateText());
+        assertNull(reply(keep, 0, 0, 0).readTime().zeroDateText());
+
+        /* the other behaviors read the zero date as before */
+        UDateTimeFields rounded =
+                reply(UConnection.ZERO_DATETIME_BEHAVIOR_ROUND, 0, 0, 0).readDate();
+        assertNull(rounded.zeroDateText());
+        assertTrue(rounded.toSqlValue() instanceof Date);
+        assertNull(reply(UConnection.ZERO_DATETIME_BEHAVIOR_CONVERT_TO_NULL, 0, 0, 0).readDate());
+        UInputBuffer refused = reply(UConnection.ZERO_DATETIME_BEHAVIOR_EXCEPTION, 0, 0, 0);
+        expectIllegalTimestamp(refused::readDate);
+    }
+
     private interface Getter {
         Object get() throws UJciException;
     }
 
+    /* getDate, getTime and getTimestamp of value, then the same with a time zone */
+    private static Getter[] typedGetters(Object value) {
+        return new Getter[] {
+            () -> UGetTypeConvertedValue.getDate(value),
+            () -> UGetTypeConvertedValue.getTime(value),
+            () -> UGetTypeConvertedValue.getTimestamp(value),
+            () -> UGetTypeConvertedValue.getDate(value, SEOUL),
+            () -> UGetTypeConvertedValue.getTime(value, SEOUL),
+            () -> UGetTypeConvertedValue.getTimestamp(value, SEOUL)
+        };
+    }
+
     private static void expectTypeConversion(Getter getter) {
+        expectTypeConversion("", getter);
+    }
+
+    private static void expectTypeConversion(String what, Getter getter) {
         try {
             getter.get();
-            fail("expected ER_TYPE_CONVERSION");
+            fail(what + ": expected ER_TYPE_CONVERSION");
         } catch (UJciException e) {
-            assertEquals(UErrorCode.ER_TYPE_CONVERSION, e.getJciError());
+            assertEquals(what, UErrorCode.ER_TYPE_CONVERSION, e.getJciError());
         }
     }
 
     private static void expectIllegalTimestamp(Getter getter) {
+        expectIllegalTimestamp("", getter);
+    }
+
+    private static void expectIllegalTimestamp(String what, Getter getter) {
         try {
             getter.get();
-            fail("expected ER_ILLEGAL_TIMESTAMP");
+            fail(what + ": expected ER_ILLEGAL_TIMESTAMP");
         } catch (UJciException e) {
-            assertEquals(UErrorCode.ER_ILLEGAL_TIMESTAMP, e.getJciError());
+            assertEquals(what, UErrorCode.ER_ILLEGAL_TIMESTAMP, e.getJciError());
+        }
+    }
+
+    /* A reply of a connection with the zeroDateTimeBehavior given, whose body holds the shorts. */
+    private static UInputBuffer reply(String behavior, int... shorts)
+            throws IOException, UJciException, SQLException {
+        return replyWithZone(behavior, null, shorts);
+    }
+
+    /* The same, with the time zone text and its NUL after the shorts, as a TZ value is sent. */
+    private static UInputBuffer replyWithZone(String behavior, String zone, int... shorts)
+            throws IOException, UJciException, SQLException {
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(body);
+        out.writeInt(0); /* the result code */
+        for (int s : shorts) {
+            out.writeShort(s);
+        }
+        if (zone != null) {
+            out.write(zone.getBytes(StandardCharsets.US_ASCII));
+            out.writeByte(0);
+        }
+
+        ByteArrayOutputStream message = new ByteArrayOutputStream();
+        DataOutputStream header = new DataOutputStream(message);
+        header.writeInt(body.size());
+        header.write(new byte[4]);
+        header.write(body.toByteArray());
+
+        UTimedDataInputStream input =
+                new UTimedDataInputStream(
+                        new ByteArrayInputStream(message.toByteArray()), "localhost", 0);
+        return new UInputBuffer(input, new NoSocket(behavior));
+    }
+
+    /** A connection with nothing behind it: the reply is read from memory. */
+    private static final class NoSocket extends UConnection {
+
+        private NoSocket(String zeroDateTimeBehavior) throws SQLException {
+            errorHandler = new UError(this);
+            connectionProperties.setProperties("zeroDateTimeBehavior=" + zeroDateTimeBehavior);
+        }
+
+        @Override
+        public int getPrepStmtCacheSize() {
+            return 0;
+        }
+
+        public void endTransaction(final boolean type) {}
+
+        protected void closeInternal() {}
+
+        public void setAutoCommit(final boolean autoCommit) {}
+
+        public boolean getAutoCommit() {
+            return true;
         }
     }
 }

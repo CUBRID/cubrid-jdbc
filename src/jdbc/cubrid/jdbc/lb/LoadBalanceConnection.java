@@ -3110,6 +3110,7 @@ public class LoadBalanceConnection extends CUBRIDConnection {
      */
     private void applySessionStateTo(final Connection physical) throws SQLException {
         claimValueObjectOwnership(physical);
+        checkClosed();
         physical.setAutoCommit(sessionState.isAutoCommit());
         if (transactionIsolation != null) {
             physical.setTransactionIsolation(transactionIsolation.intValue());

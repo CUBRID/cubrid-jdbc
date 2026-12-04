@@ -193,7 +193,14 @@ public class UClientSideConnection extends UConnection {
         }
 
         if (needReconnection == true) {
-            reconnect();
+            try {
+                reconnect();
+            } catch (IOException e) {
+                if (aborted) {
+                    throw createJciException(UErrorCode.ER_IS_CLOSED);
+                }
+                throw e;
+            }
             if (UJCIUtil.isSendAppInfo()) {
                 sendAppInfo();
             }
@@ -290,6 +297,10 @@ public class UClientSideConnection extends UConnection {
                         connectionProperties.getSslMode(),
                         sslTrustStore(),
                         getTimeout(endTimestamp, timeout));
+        if (aborted) {
+            clientSocketClose();
+            throw createJciException(UErrorCode.ER_IS_CLOSED);
+        }
         output = new DataOutputStream(client.getOutputStream());
         connectDB(getTimeout(endTimestamp, timeout));
 

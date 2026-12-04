@@ -150,6 +150,32 @@ final class UDateTimeFields implements UDateTimeValue {
                 keepsZeroDate);
     }
 
+    /*
+     * The factories as they were before the zero date flag: a value that does not keep its zero
+     * date, as every value but one read on a convertToString connection. The JDBC tests of
+     * cubrid-testcases-private call them from this package, so they stay.
+     */
+    static UDateTimeFields ofDate(long epoch, int year, int month, int day) {
+        return ofDate(epoch, year, month, day, false);
+    }
+
+    static UDateTimeFields ofTimestamp(
+            long epoch, int year, int month, int day, int hour, int minute, int second) {
+        return ofTimestamp(epoch, year, month, day, hour, minute, second, false);
+    }
+
+    static UDateTimeFields ofDatetime(
+            long epoch,
+            int year,
+            int month,
+            int day,
+            int hour,
+            int minute,
+            int second,
+            int millisecond) {
+        return ofDatetime(epoch, year, month, day, hour, minute, second, millisecond, false);
+    }
+
     static UDateTimeFields of(java.util.Date value, byte type, TimeZone zone) {
         Calendar c = new GregorianCalendar(zone);
         c.setTime(value);

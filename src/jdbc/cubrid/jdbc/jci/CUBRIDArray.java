@@ -160,7 +160,7 @@ class CUBRIDArray {
             for (int i = 0; i < obj.length; i++)
                 if (obj[i] != null) obj[i] = ((byte[]) obj[i]).clone();
         } else {
-            /* an Object[]: also a date collection widened for a zero date (see setElement) */
+            /* an Object[]: also a collection widened in setElement, with dates for a zero date */
             for (int i = 0; i < obj.length; i++)
                 if (obj[i] instanceof java.util.Date) obj[i] = ((java.util.Date) obj[i]).clone();
         }
@@ -183,8 +183,9 @@ class CUBRIDArray {
              * DATETIME collection (with or without a time zone) is a String, which a Date[] or a
              * Timestamp[] cannot hold (ArrayStoreException): the array becomes an Object[] that
              * holds the dates and the zero date text. Any value the typed array cannot hold widens
-             * it the same way, but only that zero date text is such a value: every other element
-             * readData() gives is of the array's type, so the other collections keep their typed
+             * it the same way, whatever zeroDateTimeBehavior is: a string of a BINARY charset
+             * collection is a CUBRIDBinaryString, which a String[] cannot hold either (it used to
+             * throw ArrayStoreException, and the query failed). Other collections keep their typed
              * arrays.
              */
             Object[] widened = new Object[internalArray.length];

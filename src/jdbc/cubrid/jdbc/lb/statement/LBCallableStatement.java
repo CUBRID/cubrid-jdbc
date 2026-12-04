@@ -202,6 +202,7 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
                         ResultSet.TYPE_FORWARD_ONLY,
                         ResultSet.CONCUR_READ_ONLY,
                         ResultSet.CLOSE_CURSORS_AT_COMMIT);
+        statementDelegate.lockWith(this);
         this.parameterBinder =
                 new ParameterBinder(
                         new ParameterBinder.BindCheck() {
@@ -210,7 +211,8 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
                                 inStep &= attached != null; // kept only, until the next run
                                 return attached;
                             }
-                        });
+                        },
+                        this);
         this.valuesGoToOtherLegs = SqlFacts.of(sql).sessionSet().getBoundKey() != null;
         this.leg = writeLeg.now();
         this.call = writeLeg.prepare(leg);

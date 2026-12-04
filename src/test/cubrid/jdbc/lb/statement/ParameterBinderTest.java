@@ -356,7 +356,8 @@ public class ParameterBinderTest {
                             public PreparedStatement statement() {
                                 return core;
                             }
-                        });
+                        },
+                        null);
         String[][] arrays = {{"", "a"}, {"", "b"}, {"", "c"}};
 
         binder.recordSetObject(1, arrays[0]);

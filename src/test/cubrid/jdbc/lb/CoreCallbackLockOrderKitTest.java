@@ -38,6 +38,7 @@ import cubrid.jdbc.driver.KitConnection;
 import cubrid.jdbc.jci.KitLob;
 import java.lang.management.ManagementFactory;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.util.concurrent.CountDownLatch;
 import org.junit.After;
@@ -160,6 +161,25 @@ public class CoreCallbackLockOrderKitTest {
                     public void run(LoadBalanceConnection conn, Statement st, Connection rw)
                             throws Exception {
                         rw.commit();
+                    }
+                });
+    }
+
+    /**
+     * r9 m13: a prepared statement's run takes its monitor after the connection's, and its setter
+     * takes it alone; the callback takes neither.
+     */
+    @Test
+    public void aClobFetchDoesNotWaitForAPreparedStatementsSetterOrRun() throws Exception {
+        assertNoWaitForEachOther(
+                new Use() {
+                    public void run(LoadBalanceConnection conn, Statement st, Connection rw)
+                            throws Exception {
+                        final PreparedStatement ps =
+                                conn.prepareStatement("SELECT a FROM t WHERE a = ?");
+                        ps.setInt(1, 1);
+                        ps.executeQuery().close(); // on the read leg
+                        ps.setInt(1, 2);
                     }
                 });
     }

@@ -81,12 +81,17 @@ final class ParameterBinder {
     // null for a batch row snapshot, which is never set again.
     private final BindCheck bindCheck;
 
+    // The statement's monitor, which its runs hold while they replay these values: a value set
+    // meanwhile waits for the run, as core's setter does (r9 m13). This binder for a snapshot.
+    private final Object statement;
+
     ParameterBinder() {
-        this(null);
+        this(null, null);
     }
 
-    ParameterBinder(final BindCheck bindCheck) {
+    ParameterBinder(final BindCheck bindCheck, final Object statement) {
         this.bindCheck = bindCheck;
+        this.statement = statement == null ? this : statement;
     }
 
     void recordSetNull(final int parameterIndex, final int sqlType) throws SQLException {
@@ -377,25 +382,34 @@ final class ParameterBinder {
      * for replay is taken after. The same in every form below and in {@code setCollection}.
      */
     void recordSetObject(final int parameterIndex, final Object value) throws SQLException {
-        bindToCheck(new SetObjectOp(parameterIndex, value));
-        operations.add(new SetObjectOp(parameterIndex, snapshot(value)));
+        synchronized (statement) {
+            bindToCheck(new SetObjectOp(parameterIndex, value));
+            operations.add(new SetObjectOp(parameterIndex, snapshot(value)));
+        }
     }
 
     void recordSetObject(final String parameterName, final Object value) throws SQLException {
-        bindToCheck(new SetObjectOp(0, value).named(parameterName));
-        operations.add(new SetObjectOp(0, snapshot(value)).named(parameterName));
+        synchronized (statement) {
+            bindToCheck(new SetObjectOp(0, value).named(parameterName));
+            operations.add(new SetObjectOp(0, snapshot(value)).named(parameterName));
+        }
     }
 
     void recordSetObject(final int parameterIndex, final Object value, final int targetSqlType)
             throws SQLException {
-        bindToCheck(new SetObjectTypeOp(parameterIndex, value, targetSqlType));
-        operations.add(new SetObjectTypeOp(parameterIndex, snapshot(value), targetSqlType));
+        synchronized (statement) {
+            bindToCheck(new SetObjectTypeOp(parameterIndex, value, targetSqlType));
+            operations.add(new SetObjectTypeOp(parameterIndex, snapshot(value), targetSqlType));
+        }
     }
 
     void recordSetObject(final String parameterName, final Object value, final int targetSqlType)
             throws SQLException {
-        bindToCheck(new SetObjectTypeOp(0, value, targetSqlType).named(parameterName));
-        operations.add(new SetObjectTypeOp(0, snapshot(value), targetSqlType).named(parameterName));
+        synchronized (statement) {
+            bindToCheck(new SetObjectTypeOp(0, value, targetSqlType).named(parameterName));
+            operations.add(
+                    new SetObjectTypeOp(0, snapshot(value), targetSqlType).named(parameterName));
+        }
     }
 
     void recordSetObject(
@@ -404,15 +418,19 @@ final class ParameterBinder {
             final int targetSqlType,
             final int scaleOrLength)
             throws SQLException {
-        bindToCheck(new SetObjectTypeScaleOp(parameterIndex, value, targetSqlType, scaleOrLength));
-        final Object recorded =
-                value instanceof Number
-                                && (targetSqlType == Types.NUMERIC
-                                        || targetSqlType == Types.DECIMAL)
-                        ? new BigDecimal(value.toString())
-                        : snapshot(value);
-        operations.add(
-                new SetObjectTypeScaleOp(parameterIndex, recorded, targetSqlType, scaleOrLength));
+        synchronized (statement) {
+            bindToCheck(
+                    new SetObjectTypeScaleOp(parameterIndex, value, targetSqlType, scaleOrLength));
+            final Object recorded =
+                    value instanceof Number
+                                    && (targetSqlType == Types.NUMERIC
+                                            || targetSqlType == Types.DECIMAL)
+                            ? new BigDecimal(value.toString())
+                            : snapshot(value);
+            operations.add(
+                    new SetObjectTypeScaleOp(
+                            parameterIndex, recorded, targetSqlType, scaleOrLength));
+        }
     }
 
     void recordSetObject(
@@ -421,18 +439,20 @@ final class ParameterBinder {
             final int targetSqlType,
             final int scaleOrLength)
             throws SQLException {
-        bindToCheck(
-                new SetObjectTypeScaleOp(0, value, targetSqlType, scaleOrLength)
-                        .named(parameterName));
-        final Object recorded =
-                value instanceof Number
-                                && (targetSqlType == Types.NUMERIC
-                                        || targetSqlType == Types.DECIMAL)
-                        ? new BigDecimal(value.toString())
-                        : snapshot(value);
-        operations.add(
-                new SetObjectTypeScaleOp(0, recorded, targetSqlType, scaleOrLength)
-                        .named(parameterName));
+        synchronized (statement) {
+            bindToCheck(
+                    new SetObjectTypeScaleOp(0, value, targetSqlType, scaleOrLength)
+                            .named(parameterName));
+            final Object recorded =
+                    value instanceof Number
+                                    && (targetSqlType == Types.NUMERIC
+                                            || targetSqlType == Types.DECIMAL)
+                            ? new BigDecimal(value.toString())
+                            : snapshot(value);
+            operations.add(
+                    new SetObjectTypeScaleOp(0, recorded, targetSqlType, scaleOrLength)
+                            .named(parameterName));
+        }
     }
 
     void recordSetOID(final int parameterIndex, final cubrid.sql.CUBRIDOID value)
@@ -441,8 +461,10 @@ final class ParameterBinder {
     }
 
     void recordSetCollection(final int parameterIndex, final Object[] value) throws SQLException {
-        bindToCheck(new SetCollectionOp(parameterIndex, value));
-        operations.add(new SetCollectionOp(parameterIndex, snapshot(value)));
+        synchronized (statement) {
+            bindToCheck(new SetCollectionOp(parameterIndex, value));
+            operations.add(new SetCollectionOp(parameterIndex, snapshot(value)));
+        }
     }
 
     void recordSetTimestamptz(final int parameterIndex, final cubrid.sql.CUBRIDTimestamptz value)
@@ -511,8 +533,10 @@ final class ParameterBinder {
      * without one, the value fails only when it is replayed.
      */
     private void add(final ParameterOperation operation) throws SQLException {
-        bindToCheck(operation);
-        operations.add(operation);
+        synchronized (statement) {
+            bindToCheck(operation);
+            operations.add(operation);
+        }
     }
 
     private void bindToCheck(final ParameterOperation operation) throws SQLException {
@@ -713,16 +737,22 @@ final class ParameterBinder {
     }
 
     void clear() {
-        operations.clear();
+        synchronized (statement) {
+            operations.clear();
+        }
     }
 
     int size() {
-        return operations.size();
+        synchronized (statement) {
+            return operations.size();
+        }
     }
 
     ParameterBinder snapshot() {
         ParameterBinder result = new ParameterBinder();
-        result.operations.addAllFrom(operations);
+        synchronized (statement) {
+            result.operations.addAllFrom(operations);
+        }
 
         return result;
     }
@@ -731,7 +761,9 @@ final class ParameterBinder {
         if (null == target) {
             throw LbExceptions.internalState("missing prepared statement");
         }
-        operations.replayTo(target);
+        synchronized (statement) {
+            operations.replayTo(target);
+        }
     }
 
     /**

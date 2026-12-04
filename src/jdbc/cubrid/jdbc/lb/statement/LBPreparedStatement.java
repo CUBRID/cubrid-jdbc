@@ -139,6 +139,7 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
             LoadBalanceConnection lbConnection, String sql, LBStatement statementDelegate) {
         super(lbConnection);
         this.statementDelegate = statementDelegate;
+        statementDelegate.lockWith(this);
         this.sql = sql;
         this.ownerConn = lbConnection;
         this.parameterBinder =
@@ -147,7 +148,8 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
                             public PreparedStatement statement() throws SQLException {
                                 return bindCheckStatement();
                             }
-                        });
+                        },
+                        this);
         this.sqlCaches = SqlCaches.compute(sql, lbConnection.sqlClassifier());
         this.valuesGoToOtherLegs = SqlFacts.of(sql).sessionSet().getBoundKey() != null;
         if (SessionSetStatement.changesCompilation(
@@ -317,7 +319,8 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
                 .booleanValue();
     }
 
-    public void addBatch() throws SQLException {
+    /** Waits for a run of this statement, as core's: the row goes in the next batch (r9 m13). */
+    public synchronized void addBatch() throws SQLException {
         checkIsOpen();
         checkAllBound();
         batchedBinders.add(parameterBinder.snapshot());
@@ -347,6 +350,14 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
      * executeBatch()} sends it again. The rows are kept here on the same terms.
      */
     public int[] executeBatch() throws SQLException {
+        synchronized (ownerConn) {
+            synchronized (this) {
+                return executeBatchLocked();
+            }
+        }
+    }
+
+    private int[] executeBatchLocked() throws SQLException {
         checkIsOpen();
         if (batchedBinders.isEmpty()) {
             return new int[0];
@@ -392,7 +403,7 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
         return firstResultType;
     }
 
-    public void clearBatch() throws SQLException {
+    public synchronized void clearBatch() throws SQLException {
         checkIsOpen();
         batchedBinders.clear();
     }
@@ -736,7 +747,9 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
     @Override
     public void close() throws SQLException {
         synchronized (ownerConn) {
-            closeLocked();
+            synchronized (this) {
+                closeLocked();
+            }
         }
     }
 

@@ -59,10 +59,15 @@ public class KitStatement extends CUBRIDStatement {
                 : ResultSet.CLOSE_CURSORS_AT_COMMIT;
     }
 
+    /** Under the connection and then this statement, as core's (r9 m13). */
     @Override
     public boolean execute(final String sql) throws SQLException {
-        getMaxRows(); // core's closed check
-        return exec.run(sql, false);
+        synchronized (con) {
+            synchronized (this) {
+                getMaxRows(); // core's closed check
+                return exec.run(sql, false);
+            }
+        }
     }
 
     @Override
@@ -100,30 +105,37 @@ public class KitStatement extends CUBRIDStatement {
     }
 
     @Override
-    public void addBatch(final String sql) throws SQLException {
+    public synchronized void addBatch(final String sql) throws SQLException {
         getMaxRows();
         batch.add(sql);
     }
 
     @Override
-    public void clearBatch() throws SQLException {
+    public synchronized void clearBatch() throws SQLException {
         getMaxRows();
         batch.clear();
     }
 
     @Override
     public int[] executeBatch() throws SQLException {
-        getMaxRows();
-        try {
-            return exec.runBatch(String.join("; ", batch), batch.size());
-        } finally {
-            batch.clear();
+        synchronized (con) {
+            synchronized (this) {
+                getMaxRows();
+                try {
+                    return exec.runBatch(String.join("; ", batch), batch.size());
+                } finally {
+                    batch.clear();
+                }
+            }
         }
     }
 
     @Override
     public void cancel() throws SQLException {
-        getMaxRows();
+        // Core's closed check takes no lock: a run of this statement holds its monitor.
+        if (isClosed()) {
+            throw con.createCUBRIDException(CUBRIDJDBCErrorCode.statement_closed, null);
+        }
         exec.conn.kitU().send("CANCEL");
     }
 

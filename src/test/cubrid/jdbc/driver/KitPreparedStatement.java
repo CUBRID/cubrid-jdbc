@@ -104,10 +104,15 @@ public class KitPreparedStatement extends CUBRIDPreparedStatement {
         return binds.isEmpty() ? sql : sql + " " + binds.values();
     }
 
+    /** Under the connection and then this statement, as core's: its setters wait (r9 m13). */
     @Override
     public boolean execute() throws SQLException {
-        getMaxRows();
-        return exec.run(bound(), false);
+        synchronized (con) {
+            synchronized (this) {
+                getMaxRows();
+                return exec.run(bound(), false);
+            }
+        }
     }
 
     @Override
@@ -124,8 +129,12 @@ public class KitPreparedStatement extends CUBRIDPreparedStatement {
 
     @Override
     public boolean execute(final String other) throws SQLException {
-        getMaxRows();
-        return exec.run(other, false);
+        synchronized (con) {
+            synchronized (this) {
+                getMaxRows();
+                return exec.run(other, false);
+            }
+        }
     }
 
     @Override
@@ -165,7 +174,7 @@ public class KitPreparedStatement extends CUBRIDPreparedStatement {
         bind(index, null);
     }
 
-    private void bind(final int index, final Object x) throws SQLException {
+    private synchronized void bind(final int index, final Object x) throws SQLException {
         getMaxRows();
         if (index < 1 || index > parameters) {
             throw con.createCUBRIDException(CUBRIDJDBCErrorCode.invalid_index, null);
@@ -174,30 +183,34 @@ public class KitPreparedStatement extends CUBRIDPreparedStatement {
     }
 
     @Override
-    public void clearParameters() throws SQLException {
+    public synchronized void clearParameters() throws SQLException {
         getMaxRows();
         binds.clear();
     }
 
     @Override
-    public void addBatch() throws SQLException {
+    public synchronized void addBatch() throws SQLException {
         getMaxRows();
         batched++;
     }
 
     @Override
-    public void clearBatch() throws SQLException {
+    public synchronized void clearBatch() throws SQLException {
         getMaxRows();
         batched = 0;
     }
 
     @Override
     public int[] executeBatch() throws SQLException {
-        getMaxRows();
-        try {
-            return exec.runBatch(sql, batched);
-        } finally {
-            batched = 0;
+        synchronized (con) {
+            synchronized (this) {
+                getMaxRows();
+                try {
+                    return exec.runBatch(sql, batched);
+                } finally {
+                    batched = 0;
+                }
+            }
         }
     }
 
@@ -221,7 +234,10 @@ public class KitPreparedStatement extends CUBRIDPreparedStatement {
 
     @Override
     public void cancel() throws SQLException {
-        getMaxRows();
+        // Core's closed check takes no lock: a run of this statement holds its monitor.
+        if (isClosed()) {
+            throw con.createCUBRIDException(CUBRIDJDBCErrorCode.statement_closed, null);
+        }
         exec.conn.kitU().send("CANCEL");
     }
 

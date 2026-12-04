@@ -2206,7 +2206,8 @@ public class LoadBalanceConnection extends CUBRIDConnection {
      * a failback has replaced that leg.
      *
      * <p>Its runs go through the execute path, so LB sees what a {@code CALL} changes in the
-     * session. A run that failed is not run again: a stored procedure is not idempotent.
+     * session. A run that failed with -21013 runs once more on the write leg that replaces the lost
+     * one, as an INSERT does; any other failed run is not run again.
      */
     public synchronized CallableStatement prepareCall(final String sql) throws SQLException {
         return newCall(

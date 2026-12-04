@@ -989,4 +989,65 @@ public class LbKitTest {
         }
         return false;
     }
+
+    /**
+     * r9 m6: the write broker went away under a CALL, and the reconnect was refused (-21013). Core
+     * with altHosts sends the CALL to the next host in the same call; LB runs it once on the write
+     * leg that replaces the lost one, as it does an INSERT.
+     */
+    @Test
+    public void aCallTheWriteBrokerCouldNotTakeRunsOnceOnTheNextWriteLeg() throws Exception {
+        final LoadBalanceConnection conn = kit.open("readWeight=slave:1");
+        conn.setAutoCommit(false);
+        final CallableStatement cs = conn.prepareCall("CALL q(?)");
+        cs.setInt(1, 1);
+        cs.execute();
+        conn.commit();
+        for (cubrid.jdbc.driver.KitConnection k : kit.server.live()) {
+            if (k.kitU().node() == kit.server.node(kit.rw(1))) {
+                k.kitU().dropSocket(); // its next request reconnects, and is refused
+            }
+        }
+        kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
+
+        cs.setInt(1, 2);
+        cs.execute();
+        conn.commit();
+
+        assertEquals(Arrays.asList(kit.rw(1) + " [1]", kit.rw(2) + " [2]"), callsRun("CALL q(?)"));
+    }
+
+    /** r9 m6: a CALL whose answer was lost (-21003) may have run, so it is not run again. */
+    @Test
+    public void aCallWhoseAnswerWasLostIsNotRunAgain() throws Exception {
+        final LoadBalanceConnection conn = kit.open("readWeight=slave:1");
+        conn.setAutoCommit(false);
+        final CallableStatement cs = conn.prepareCall("CALL q(?)");
+        cs.setInt(1, 1);
+        cs.execute();
+        conn.commit();
+        kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
+
+        cs.setInt(1, 2);
+        try {
+            cs.execute();
+            fail("the answer was lost");
+        } catch (SQLException lost) {
+            assertEquals(cubrid.jdbc.jci.UErrorCode.ER_COMMUNICATION, lost.getErrorCode());
+        }
+        conn.rollback();
+
+        assertEquals(Arrays.asList(kit.rw(1) + " [1]"), callsRun("CALL q(?)"));
+    }
+
+    /** Where {@code sql} ran as a CALL, with the values bound, in order. */
+    private List<String> callsRun(final String sql) {
+        final List<String> ran = new ArrayList<String>();
+        for (KitServer.Request r : kit.server.requests()) {
+            if (r.code == 0 && r.what.startsWith("CALL " + sql)) {
+                ran.add(r.endpoint + r.what.substring(("CALL " + sql).length()));
+            }
+        }
+        return ran;
+    }
 }

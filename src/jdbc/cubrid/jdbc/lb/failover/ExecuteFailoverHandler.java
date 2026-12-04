@@ -145,7 +145,7 @@ public final class ExecuteFailoverHandler {
             return "retry disabled";
         }
         if (!retrySafe) {
-            return "a CALL, a connection command or a session property is not replayed here";
+            return "a connection command or a session property is not replayed here";
         }
         // Core reports ER_CONNECTION when it could not send, and also when an autocommit
         // statement lost its answer and the reconnect was refused; with altHosts core sends the
@@ -174,9 +174,9 @@ public final class ExecuteFailoverHandler {
      * @param connection the logical LB connection issuing the statement
      * @param routeTarget the route target the statement was classified to
      * @param sql the SQL being executed, for logging and re-prepare
-     * @param retrySafe whether running {@code execution} again after a rebind is safe. A CALL, a
-     *     connection command and a session property pass {@code false}; a setter applies its value
-     *     again itself. Parameters are no reason: stream and reader values are read when set.
+     * @param retrySafe whether running {@code execution} again after a rebind is safe. A connection
+     *     command and a session property pass {@code false}; a setter applies its value again
+     *     itself. Parameters are no reason: stream and reader values are read when set.
      * @param execution the physical execution to run
      * @return the execution's result
      * @throws SQLException if the execution fails and cannot be recovered/retried

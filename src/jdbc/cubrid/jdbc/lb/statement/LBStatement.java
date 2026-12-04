@@ -703,15 +703,6 @@ public class LBStatement extends CUBRIDStatement {
         }
     }
 
-    protected <T> T executeWithFailover(
-            final String sql,
-            final RouteDecision route,
-            final boolean allStatements,
-            final SqlExecution<T> execution)
-            throws SQLException {
-        return executeWithFailover(sql, route, true, allStatements, execution);
-    }
-
     /**
      * Runs {@code execution} under failover. A READ the read leg cannot serve (a hidden write, or
      * LOB content) runs once more on RW ({@link LoadBalanceConnection#mayRetryRejectedReadOnRw}); a
@@ -721,8 +712,6 @@ public class LBStatement extends CUBRIDStatement {
      * @param <T> the execution's result type
      * @param sql the statement as the application issued it
      * @param route the statement's routing decision, which the routing records name
-     * @param retrySafe whether running {@code execution} again after a rebind is safe; a CALL
-     *     passes {@code false}
      * @param allStatements whether the execution runs every statement of a multi-statement {@code
      *     sql}, {@link #ALL_STATEMENTS}, or the first only, {@link #FIRST_STATEMENT}
      * @param execution the physical execution to run
@@ -732,7 +721,6 @@ public class LBStatement extends CUBRIDStatement {
     protected <T> T executeWithFailover(
             final String sql,
             final RouteDecision route,
-            final boolean retrySafe,
             final boolean allStatements,
             final SqlExecution<T> execution)
             throws SQLException {
@@ -741,7 +729,7 @@ public class LBStatement extends CUBRIDStatement {
         // this statement, as core's synchronized (this): its setters wait (r9 m13).
         synchronized (lbConnection) {
             synchronized (monitor) {
-                return routeAndRun(sql, route, retrySafe, allStatements, execution);
+                return routeAndRun(sql, route, allStatements, execution);
             }
         }
     }
@@ -749,13 +737,12 @@ public class LBStatement extends CUBRIDStatement {
     private <T> T routeAndRun(
             final String sql,
             final RouteDecision route,
-            final boolean retrySafe,
             final boolean allStatements,
             final SqlExecution<T> execution)
             throws SQLException {
         lbConnection.beginStatementRoute(route);
         try {
-            return runStatement(sql, route.getTarget(), retrySafe, allStatements, execution);
+            return runStatement(sql, route.getTarget(), allStatements, execution);
         } finally {
             lbConnection.endStatementRoute();
         }
@@ -772,7 +759,6 @@ public class LBStatement extends CUBRIDStatement {
     private <T> T runStatement(
             final String sql,
             final RouteTarget target,
-            final boolean retrySafe,
             final boolean allStatements,
             final SqlExecution<T> execution)
             throws SQLException {
@@ -784,18 +770,14 @@ public class LBStatement extends CUBRIDStatement {
         lbConnection.beforeSessionSet(sql);
         lbConnection.settleReadLegRollback(false);
         try {
-            result = handler.executeWithFailover(lbConnection, target, sql, retrySafe, execution);
+            result = handler.executeWithFailover(lbConnection, target, sql, true, execution);
             // Core reconnected the read leg while the read ran: it ran without the session SETs.
-            if (retrySafe
-                    && target == RouteTarget.TO_READ_ONLY
+            if (target == RouteTarget.TO_READ_ONLY
                     && lbConnection.restoreSessionSetsAfterReconnect(target)) {
-                result =
-                        handler.executeWithFailover(
-                                lbConnection, target, sql, retrySafe, execution);
+                result = handler.executeWithFailover(lbConnection, target, sql, true, execution);
             }
         } catch (SQLException failure) {
-            final boolean runAgain =
-                    retrySafe && lbConnection.mayRetryRejectedReadOnRw(target, sql, failure);
+            final boolean runAgain = lbConnection.mayRetryRejectedReadOnRw(target, sql, failure);
             lbConnection.settleReadLegRollback(!runAgain);
             if (!runAgain) {
                 lbConnection.afterStatementFailed(sql, allStatements);
@@ -807,7 +789,7 @@ public class LBStatement extends CUBRIDStatement {
             try {
                 result =
                         handler.executeWithFailover(
-                                lbConnection, RouteTarget.TO_READ_WRITE, sql, retrySafe, execution);
+                                lbConnection, RouteTarget.TO_READ_WRITE, sql, true, execution);
             } finally {
                 rejectedReadRetry = false;
                 lbConnection.endRejectedReadRetry();

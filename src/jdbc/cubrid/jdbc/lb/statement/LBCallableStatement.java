@@ -309,15 +309,16 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
     /**
      * Runs the CALL through the execute path every statement takes: open statements are prepared
      * before a login, the login or the INTO variable is recorded after it, and the run is routed
-     * and counted. It is never run again: a stored procedure is not idempotent. Every call runs the
-     * first statement only, {@code execute} too: the CAS runs what a CALL's prepare compiled.
+     * and counted. One that fails with -21013, the write broker refusing the reconnect, runs once
+     * more on the leg that replaces it, as core with altHosts sends it to the next host (r9 m6).
+     * Every call runs the first statement only, {@code execute} too: the CAS runs what a CALL's
+     * prepare compiled.
      */
     private <T> T runCall(final SqlExecution<T> execution) throws SQLException {
         lastRanSql = false;
         return statementDelegate.executeWithFailover(
                 sql,
                 statementDelegate.routeFor(RoutedSql.of(sql, lbConnection.sqlClassifier())),
-                false,
                 LBStatement.FIRST_STATEMENT,
                 new SqlExecution<T>() {
                     public T run() throws SQLException {

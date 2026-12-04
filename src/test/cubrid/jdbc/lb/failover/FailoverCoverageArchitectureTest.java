@@ -255,7 +255,7 @@ public final class FailoverCoverageArchitectureTest {
         sb.append("\nA physical call must sit inside a failover wrapper:\n");
         sb.append("    runRwCommand(\"label\", new SqlExecution<T>() {...})")
                 .append("   (connection command, not timed)\n");
-        sb.append("    executeWithFailover(sql, target, retrySafe, ...)")
+        sb.append("    executeWithFailover(sql, route, allStatements, ...)")
                 .append("     (statement execution)\n");
         sb.append("\nIf it must not be wrapped, add the enclosing method to CLASSIFIED with a tag")
                 .append(" (HELPER/EXEMPT) and a reason.\n");

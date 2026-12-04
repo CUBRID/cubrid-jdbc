@@ -325,7 +325,11 @@ class CUBRIDInternalLobUpload {
             return;
         }
         synchronized (conn) {
-            if (started && conn.getStreamSessionCount() == session) {
+            /* a stream lost with its CAS needs no ABORT: sending one would reconnect for nothing */
+            if (started
+                    && conn.getStreamSessionCount() == session
+                    && conn.u_con != null
+                    && conn.u_con.isStreamOpen()) {
                 try {
                     conn.streamAbort();
                 } catch (SQLException ignored) {

@@ -1532,10 +1532,9 @@ public class LoadBalanceConnection extends CUBRIDConnection {
         }
         for (int i = snapshot.size() - 1; i >= 0; i--) {
             try {
-                Statement stmt = snapshot.get(i);
-                if (!stmt.isClosed()) {
-                    stmt.close();
-                }
+                // Not gated on isClosed(): a statement reports closed once its connection is,
+                // and close() is a no-op on one already closed.
+                snapshot.get(i).close();
             } catch (SQLException ignored) {
             }
         }

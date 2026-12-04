@@ -438,6 +438,7 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
         } finally {
             statementDelegate.close();
             lbConnection.untrackStatement(this);
+            parameterBinder.clear(); // core lets go of the values with its u_stmt
         }
     }
 

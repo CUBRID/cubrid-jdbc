@@ -741,7 +741,8 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
     }
 
     private void closeLocked() throws SQLException {
-        if (statementDelegate.isClosed() || ownerConn.isStatementCached(sql)) {
+        // Its own flag: isClosed() is also true once the connection is, before this ran.
+        if (is_closed || ownerConn.isStatementCached(sql)) {
             return;
         }
         try {
@@ -759,6 +760,9 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
                 // Core's PreparedStatement checks read this flag. Core's close() itself would call
                 // the refused setShardId.
                 is_closed = true;
+                // Core lets go of the values and the batch with its u_stmt.
+                parameterBinder.clear();
+                batchedBinders.clear();
             }
         }
     }

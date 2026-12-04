@@ -39,11 +39,17 @@ import static org.junit.Assert.fail;
 import cubrid.jdbc.driver.CUBRIDJDBCErrorCode;
 import cubrid.jdbc.driver.CUBRIDStatement;
 import cubrid.jdbc.driver.KitServer;
+import cubrid.jdbc.lb.statement.LBPreparedStatement;
+import java.lang.reflect.Field;
 import java.sql.CallableStatement;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Properties;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.junit.After;
@@ -139,6 +145,72 @@ public class StatementParityTest {
         cs.execute();
 
         assertNull(cs.getGeneratedKeys().getStatement());
+    }
+
+    /**
+     * r9 m10: core's close() closes every open statement first, so each one's own close() runs; a
+     * prepared statement then holds no values. Core's flag {@code is_closed} is set by close()
+     * only.
+     */
+    @Test
+    public void closingTheConnectionClosesEveryStatementAsCoresDoes() throws Exception {
+        final Connection core =
+                kit.server.getConnection(
+                        "jdbc:cubrid:" + kit.rw(1) + ":kitdb:::", new Properties());
+        final List<Statement> coreStatements = openStatements(core);
+        final Connection lb = kit.open("readWeight=slave:1");
+        final List<Statement> lbStatements = openStatements(lb);
+        core.close();
+        lb.close();
+
+        assertEquals(Arrays.asList(true, true, true), closeRan(coreStatements));
+        assertEquals(Arrays.asList(true, true, true), closeRan(lbStatements));
+        assertEquals(
+                insertAfterClose(coreStatements.get(0)), insertAfterClose(lbStatements.get(0)));
+        final PreparedStatement ps = (PreparedStatement) lbStatements.get(1);
+        assertEquals(0, ((List<?>) field(ps, LBPreparedStatement.class, "batchedBinders")).size());
+        ps.close(); // the application's own close() afterwards is a no-op, as on core
+        assertTrue(ps.isClosed());
+    }
+
+    private static List<Statement> openStatements(final Connection conn) throws SQLException {
+        final Statement st = conn.createStatement();
+        st.executeQuery("SELECT a FROM t").close();
+        final PreparedStatement ps = conn.prepareStatement("UPDATE t SET a = ?");
+        for (int i = 0; i < 3; i++) {
+            ps.setInt(1, i);
+            ps.addBatch();
+        }
+        ps.setInt(1, 99);
+        final CallableStatement cs = conn.prepareCall("CALL q(?)");
+        cs.setInt(1, 7);
+        return Arrays.asList(st, ps, cs);
+    }
+
+    private static List<Boolean> closeRan(final List<Statement> statements) throws Exception {
+        final List<Boolean> out = new ArrayList<Boolean>();
+        for (Statement st : statements) {
+            out.add((Boolean) field(st, CUBRIDStatement.class, "is_closed"));
+        }
+        return out;
+    }
+
+    private static String insertAfterClose(final Statement st) {
+        try {
+            ((CUBRIDStatement) st).executeInsert("INSERT INTO t VALUES (1)");
+            return "returned";
+        } catch (SQLException failed) {
+            return "SQLException " + failed.getErrorCode();
+        } catch (RuntimeException other) {
+            return other.getClass().getSimpleName();
+        }
+    }
+
+    private static Object field(final Object owner, final Class<?> declaring, final String name)
+            throws Exception {
+        final Field f = declaring.getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(owner);
     }
 
     interface Call {

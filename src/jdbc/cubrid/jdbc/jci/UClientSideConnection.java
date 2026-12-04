@@ -184,15 +184,23 @@ public class UClientSideConnection extends UConnection {
         super.checkReconnect();
 
         if (getCASInfoStatus() == CAS_INFO_STATUS_INACTIVE && check_cas() == false) {
-            /* A network timeout in check_cas() closed the connection; do not reconnect. */
+            /* A network timeout or abort() closed the connection; do not reconnect. */
             if (isClosed) {
-                throw createJciException(UErrorCode.ER_NETWORK_TIMEOUT);
+                throw createJciException(
+                        aborted ? UErrorCode.ER_IS_CLOSED : UErrorCode.ER_NETWORK_TIMEOUT);
             }
             clientSocketClose();
         }
 
         if (needReconnection == true) {
-            reconnect();
+            try {
+                reconnect();
+            } catch (IOException e) {
+                if (aborted) {
+                    throw createJciException(UErrorCode.ER_IS_CLOSED);
+                }
+                throw e;
+            }
             if (UJCIUtil.isSendAppInfo()) {
                 sendAppInfo();
             }
@@ -289,6 +297,10 @@ public class UClientSideConnection extends UConnection {
                         connectionProperties.getSslMode(),
                         sslTrustStore(),
                         getTimeout(endTimestamp, timeout));
+        if (aborted) {
+            clientSocketClose();
+            throw createJciException(UErrorCode.ER_IS_CLOSED);
+        }
         output = new DataOutputStream(client.getOutputStream());
         connectDB(getTimeout(endTimestamp, timeout));
 
@@ -300,6 +312,13 @@ public class UClientSideConnection extends UConnection {
         client.setSoTimeout(socketTimeout(getNetworkTimeout()));
         needReconnection = false;
         isClosed = false;
+        /* After isClosed = false, not before: then either this sees aborted, or abort() sees the
+         * new client and closes it. */
+        if (aborted) {
+            clientSocketClose();
+            isClosed = true;
+            throw createJciException(UErrorCode.ER_IS_CLOSED);
+        }
 
         int isolationLevel = currentIsolationLevel();
         if (isolationLevel != CUBRIDIsolationLevel.TRAN_UNKNOWN_ISOLATION)

@@ -51,11 +51,16 @@ public class CUBRIDConnectionWrapperXA extends CUBRIDConnection {
      * java.sql.Connection interface
      */
 
-    public synchronized void close() throws SQLException {
-        if (is_closed) return;
+    public void close() throws SQLException {
+        boolean connectionLost;
+        synchronized (this) {
+            if (is_closed) return;
 
-        this.closeConnection();
-        if (u_con.isClosed()) {
+            this.closeConnection();
+            connectionLost = u_con.isClosed();
+        }
+        // Outside this lock: the pooled connection takes its own lock first and then this one.
+        if (connectionLost) {
             xacon.notifyConnectionErrorOccurred(
                     createCUBRIDException(CUBRIDJDBCErrorCode.connection_closed, null));
         } else {

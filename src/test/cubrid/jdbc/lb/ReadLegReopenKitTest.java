@@ -42,6 +42,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -154,5 +155,93 @@ public class ReadLegReopenKitTest {
             failedBack |= line.contains("FAILBACK");
         }
         assertTrue("the execution fails the leg back", failedBack);
+    }
+
+    /** Successful requests on {@code endpoint} that start with {@code prefix}. */
+    private int answered(final String endpoint, final String prefix) {
+        int n = 0;
+        for (KitServer.Request r : kit.server.requests()) {
+            if (r.code == 0 && r.endpoint.equals(endpoint) && r.what.startsWith(prefix)) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /**
+     * r9 m5: a read node whose DB server is down answers a setter with a server error, -185 first
+     * and then -224, while its broker stays up. Core never reaches that node: the setter succeeds
+     * and drops the read leg, which reopens with the session's value on the next read.
+     */
+    @Test(timeout = 60000)
+    public void aSetterDropsAReadLegWhoseDbServerIsDown() throws Exception {
+        final LoadBalanceConnection c = kit.open("readWeight=slave:1");
+        final Statement st = c.createStatement();
+        final List<Integer> expected = LbKitTest.rows(st.executeQuery("SELECT a FROM t"));
+        final String ro = c.getCurrentRoEndpoint().getId();
+        final int[][] cases = {
+            {-185, Connection.TRANSACTION_SERIALIZABLE},
+            {-224, Connection.TRANSACTION_REPEATABLE_READ}
+        };
+        for (int[] each : cases) {
+            kit.server.failRequestsOn(ro, "SET_ISOLATION", each[0]);
+
+            c.setTransactionIsolation(each[1]);
+
+            assertEquals(each[1], c.getTransactionIsolation());
+            kit.server.failRequestsOn(ro, "SET_ISOLATION", 0);
+            final int reads = kit.runs(ro, "SELECT a FROM t");
+            final int levels = answered(ro, "SET_ISOLATION");
+            assertEquals(expected, LbKitTest.rows(st.executeQuery("SELECT a FROM t")));
+            assertEquals("reads on the read node", reads + 1, kit.runs(ro, "SELECT a FROM t"));
+            assertEquals(
+                    "the reopened leg took the level", levels + 1, answered(ro, "SET_ISOLATION"));
+        }
+        assertEquals(0, kit.runs(kit.rw(1), "SELECT a FROM t"));
+        assertEquals(Collections.<String>emptyList(), kit.legLeaks());
+    }
+
+    /**
+     * r9 m5: a session SET the read node answers as a broker down does (-224) drops the leg instead
+     * of pinning reads to the master; the leg reopens with the SET once the node is back.
+     */
+    @Test(timeout = 60000)
+    public void aSessionSetTheReadNodeCannotRunDoesNotPinReads() throws Exception {
+        final LoadBalanceConnection c = kit.open("readWeight=slave:1");
+        final Statement st = c.createStatement();
+        LbKitTest.rows(st.executeQuery("SELECT a FROM t"));
+        final String ro = c.getCurrentRoEndpoint().getId();
+        kit.server.failRequestsOn(ro, "EXECUTE SET NAMES", -224);
+        st.execute("SET NAMES utf8");
+        kit.server.failRequestsOn(ro, "EXECUTE SET NAMES", 0);
+        final int reads = kit.runs(ro, "SELECT a FROM t");
+
+        for (int i = 0; i < 3; i++) {
+            LbKitTest.rows(st.executeQuery("SELECT a FROM t"));
+        }
+
+        assertEquals("reads on the read node", reads + 3, kit.runs(ro, "SELECT a FROM t"));
+        assertEquals("reads on the master", 0, kit.runs(kit.rw(1), "SELECT a FROM t"));
+        assertEquals("the reopened leg ran the SET", 1, kit.runs(ro, "SET NAMES utf8"));
+    }
+
+    /**
+     * r9 m5: a SET the read node's server rejects would be rejected again by a reopened leg, so
+     * reads stay on the master, where it took effect.
+     */
+    @Test(timeout = 60000)
+    public void aSessionSetTheReadNodeRejectsPinsReads() throws Exception {
+        final LoadBalanceConnection c = kit.open("readWeight=slave:1");
+        final Statement st = c.createStatement();
+        LbKitTest.rows(st.executeQuery("SELECT a FROM t"));
+        final String ro = c.getCurrentRoEndpoint().getId();
+        kit.server.failRequestsOn(ro, "EXECUTE SET NAMES", -493);
+        st.execute("SET NAMES utf8");
+        kit.server.failRequestsOn(ro, "EXECUTE SET NAMES", 0);
+        final int reads = kit.runs(kit.rw(1), "SELECT a FROM t");
+
+        LbKitTest.rows(st.executeQuery("SELECT a FROM t"));
+
+        assertEquals("reads on the master", reads + 1, kit.runs(kit.rw(1), "SELECT a FROM t"));
     }
 }

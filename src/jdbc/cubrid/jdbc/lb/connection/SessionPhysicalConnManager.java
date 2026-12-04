@@ -66,6 +66,7 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 import java.util.logging.Logger;
 
 /**
@@ -1531,7 +1532,10 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
         }
     }
 
-    public synchronized void applyToOpenReadLeg(final String opDesc, final SessionStateApplier op)
+    public synchronized void applyToOpenReadLeg(
+            final String opDesc,
+            final Predicate<SQLException> dropsLeg,
+            final SessionStateApplier op)
             throws SQLException {
         if (sessRwEp == null) {
             return;
@@ -1545,9 +1549,7 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
         try {
             op.applyTo(roPhysical);
         } catch (SQLException refused) {
-            if (!UnreachableEndpoints.shouldMarkUnreachable(refused)
-                    && !UnreachableEndpoints.isTimeout(refused)
-                    && !roPhysical.isClosed()) {
+            if (!dropsLeg.test(refused)) {
                 throw refused;
             }
             connsByEpId.remove(sessRoEp.getId());
@@ -1562,7 +1564,7 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
             LbLog.warn(
                     LOGGER,
                     logContext,
-                    "LB SESSION SET [RO]: read leg lost during "
+                    "LB SESSION SET [RO]: read leg failed during "
                             + opDesc
                             + "; dropped, reopens with the session state | readLeg="
                             + sessRoEp.getId()

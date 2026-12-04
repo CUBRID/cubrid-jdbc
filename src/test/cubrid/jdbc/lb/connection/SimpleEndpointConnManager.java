@@ -45,6 +45,7 @@ import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Predicate;
 
 public class SimpleEndpointConnManager implements EndpointConnManager {
 
@@ -286,8 +287,12 @@ public class SimpleEndpointConnManager implements EndpointConnManager {
         this.failNextApplyPhyAutoCommit = true;
     }
 
-    // Applies to the read leg's own connection, if it has one; a failure reaches the caller.
-    public synchronized void applyToOpenReadLeg(final String opDesc, final SessionStateApplier op)
+    // Applies to the read leg's own connection, if it has one. A failure dropsLeg accepts drops the
+    // leg; any other reaches the caller.
+    public synchronized void applyToOpenReadLeg(
+            final String opDesc,
+            final Predicate<SQLException> dropsLeg,
+            final SessionStateApplier op)
             throws SQLException {
         Connection rw =
                 sessionRwEndpoint == null
@@ -297,8 +302,16 @@ public class SimpleEndpointConnManager implements EndpointConnManager {
                 sessionRoEndpoint == null
                         ? null
                         : physicalConnections.get(sessionRoEndpoint.getId());
-        if (ro != null && ro != rw) {
+        if (ro == null || ro == rw) {
+            return;
+        }
+        try {
             op.applyTo(ro);
+        } catch (SQLException failed) {
+            if (!dropsLeg.test(failed)) {
+                throw failed;
+            }
+            physicalConnections.remove(sessionRoEndpoint.getId());
         }
     }
 

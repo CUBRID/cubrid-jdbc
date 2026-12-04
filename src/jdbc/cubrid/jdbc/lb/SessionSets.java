@@ -33,6 +33,9 @@ package cubrid.jdbc.lb;
 import cubrid.jdbc.driver.CUBRIDConnection;
 import cubrid.jdbc.jci.UConnection;
 import cubrid.jdbc.lb.connection.EndpointConnManager;
+import cubrid.jdbc.lb.failover.ExecuteFailoverHandler;
+import cubrid.jdbc.lb.failover.ExecuteFailoverHandler.LegFailure;
+import cubrid.jdbc.lb.failover.UnreachableEndpoints;
 import cubrid.jdbc.lb.log.LbLog;
 import cubrid.jdbc.lb.route.Router.RouteTarget;
 import cubrid.jdbc.lb.sql.SessionSetStatement;
@@ -50,6 +53,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.function.Predicate;
 import java.util.logging.Logger;
 
 /**
@@ -333,6 +337,11 @@ final class SessionSets {
                 connMgr()
                         .applyToOpenReadLeg(
                                 "session SET",
+                                new Predicate<SQLException>() {
+                                    public boolean test(final SQLException failure) {
+                                        return readLegDownOrLost(failure);
+                                    }
+                                },
                                 new EndpointConnManager.SessionStateApplier() {
                                     public void applyTo(final Connection physical)
                                             throws SQLException {
@@ -352,6 +361,13 @@ final class SessionSets {
         }
         // The read leg has these settings now, or gets them when it opens.
         unpinReads(replay.keySet(), conn.sqlForLog(sql));
+    }
+
+    /** Down or lost, as a read judges it: the leg reopens and runs the SET then. */
+    private boolean readLegDownOrLost(final SQLException failure) {
+        final LegFailure judged =
+                ExecuteFailoverHandler.classify(failure, RouteTarget.TO_READ_ONLY, conn);
+        return UnreachableEndpoints.isTimeout(failure) || judged != LegFailure.STATEMENT;
     }
 
     private void pinReads(final String sql, final Collection<String> reasons, final String what) {

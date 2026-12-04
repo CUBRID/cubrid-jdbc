@@ -94,6 +94,8 @@ public final class KitServer implements JdbcConnectionFactory {
         private final int port;
         private volatile Fault fault = Fault.UP;
         private int dials;
+        // Requests that fail on this node only, by their start: its DB server down, its broker up.
+        private final Map<String, Integer> failingHere = new ConcurrentHashMap<String, Integer>();
 
         Node(final String host, final int port) {
             this.host = host;
@@ -160,6 +162,11 @@ public final class KitServer implements JdbcConnectionFactory {
                     }
                     return 0;
                 default:
+                    for (Map.Entry<String, Integer> here : failingHere.entrySet()) {
+                        if (what.startsWith(here.getKey())) {
+                            return here.getValue().intValue();
+                        }
+                    }
                     final Integer failed = failing.get(what);
                     return failed == null ? 0 : failed.intValue();
             }
@@ -205,6 +212,19 @@ public final class KitServer implements JdbcConnectionFactory {
      */
     public void failRequest(final String what, final int code) {
         failing.put(what, Integer.valueOf(code));
+    }
+
+    /**
+     * Every request on {@code endpointId} that starts with {@code prefix} fails with {@code code},
+     * as a broker whose DB server is down answers; the connection stays. A {@code code} of 0 ends
+     * it.
+     */
+    public void failRequestsOn(final String endpointId, final String prefix, final int code) {
+        if (code == 0) {
+            node(endpointId).failingHere.remove(prefix);
+        } else {
+            node(endpointId).failingHere.put(prefix, Integer.valueOf(code));
+        }
     }
 
     /** A request the broker holds until the test releases it. */

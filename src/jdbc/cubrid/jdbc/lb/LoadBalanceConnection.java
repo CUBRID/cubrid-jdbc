@@ -114,6 +114,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import java.util.logging.Logger;
 
 /**
@@ -1883,6 +1884,7 @@ public class LoadBalanceConnection extends CUBRIDConnection {
         requireConnMgr()
                 .applyToOpenReadLeg(
                         "setCharset",
+                        ANY_FAILURE,
                         new EndpointConnManager.SessionStateApplier() {
                             public void applyTo(final Connection physical) throws SQLException {
                                 try {
@@ -2888,20 +2890,19 @@ public class LoadBalanceConnection extends CUBRIDConnection {
     }
 
     /**
-     * Outcome of applying a session property to the two legs: which leg failed, if any. Returned
-     * instead of thrown so a caller holding logical session state can settle that state before the
-     * failure propagates — a property that never reached the write leg must not stay in the logical
-     * state, or {@link #applySessionStateTo} would replay it onto every connection opened later.
+     * Outcome of applying a session property to the legs: the write leg's failure, if any; a read
+     * leg that failed was dropped. Returned instead of thrown so a caller holding logical session
+     * state can settle that state before the failure propagates — a property that never reached the
+     * write leg must not stay in the logical state, or {@link #applySessionStateTo} would replay it
+     * onto every connection opened later.
      */
     private static final class LegOutcome {
-        private static final LegOutcome OK = new LegOutcome(null, null);
+        private static final LegOutcome OK = new LegOutcome(null);
 
         private final SQLException rwFailure;
-        private final SQLException roFailure;
 
-        private LegOutcome(final SQLException rwFailure, final SQLException roFailure) {
+        private LegOutcome(final SQLException rwFailure) {
             this.rwFailure = rwFailure;
-            this.roFailure = roFailure;
         }
 
         /** True when the write leg did not take the value, so logical state must not keep it. */
@@ -2909,16 +2910,21 @@ public class LoadBalanceConnection extends CUBRIDConnection {
             return rwFailure != null;
         }
 
-        /** Reports the write-leg failure first; a read-leg-only failure otherwise. */
+        /** Reports the write leg's failure. */
         void rethrow() throws SQLException {
             if (rwFailure != null) {
                 throw rwFailure;
             }
-            if (roFailure != null) {
-                throw roFailure;
-            }
         }
     }
+
+    // A setter's read leg drops on any failure: core never reaches a read node (r9 m5).
+    private static final Predicate<SQLException> ANY_FAILURE =
+            new Predicate<SQLException>() {
+                public boolean test(final SQLException failure) {
+                    return true;
+                }
+            };
 
     /**
      * Applies a session property to the write leg, rebinding the leg when the broker is down.
@@ -2984,15 +2990,15 @@ public class LoadBalanceConnection extends CUBRIDConnection {
      * the {@code apply*()} re-application helpers, so the reapply target list lives in one place.
      * Caller owns the {@link #isSessionInitialized()} guard and any command-routing metrics.
      *
-     * <p>The read leg is attempted even when the write leg failed, and the failures are returned
-     * rather than thrown. The RW leg used to run unguarded, so anything it threw skipped the read
-     * leg entirely — the read leg was collateral damage of a write-leg failure even though reads
-     * would have kept working (the execute path absorbs a dead read endpoint by failing over, so a
-     * property setter must not be the one thing that makes the connection unusable). Same shape as
-     * {@code SessionPhysicalConnManager.endPhyTx}. A read-leg failure masked by a write-leg failure
-     * is attached to it as suppressed, and logged.
+     * <p>The read leg is attempted even when the write leg failed, and the write leg's failure is
+     * returned rather than thrown. The RW leg used to run unguarded, so anything it threw skipped
+     * the read leg entirely — the read leg was collateral damage of a write-leg failure even though
+     * reads would have kept working (the execute path absorbs a dead read endpoint by failing over,
+     * so a property setter must not be the one thing that makes the connection unusable). Same
+     * shape as {@code SessionPhysicalConnManager.endPhyTx}. A read leg that fails is dropped, as
+     * core's one connection never reaches a read node.
      */
-    private LegOutcome forEachSessPhyConn(final PhyConnAction action) {
+    private LegOutcome forEachSessPhyConn(final PhyConnAction action) throws SQLException {
         SQLException rwFailure = null;
         try {
             applyToWriteLegWithFailover(action);
@@ -3000,36 +3006,17 @@ public class LoadBalanceConnection extends CUBRIDConnection {
             rwFailure = failure;
         }
 
-        SQLException roFailure = null;
-        try {
-            requireConnMgr()
-                    .applyToOpenReadLeg(
-                            "a session property change",
-                            new EndpointConnManager.SessionStateApplier() {
-                                public void applyTo(final Connection physical) throws SQLException {
-                                    action.apply(physical);
-                                }
-                            });
-        } catch (SQLException failure) {
-            roFailure = failure;
-            if (rwFailure != null) {
-                if (failure != rwFailure) {
-                    rwFailure.addSuppressed(failure);
-                }
-                LbLog.warn(
-                        LOGGER,
-                        LbLog.conn(connectionId),
-                        "LB SESSION PROP [RO]: read leg failed while the write leg was already"
-                                + " failing; reporting the write failure | cause: "
-                                + causeOf(failure));
-            }
-        }
+        requireConnMgr()
+                .applyToOpenReadLeg(
+                        "a session property change",
+                        ANY_FAILURE,
+                        new EndpointConnManager.SessionStateApplier() {
+                            public void applyTo(final Connection physical) throws SQLException {
+                                action.apply(physical);
+                            }
+                        });
 
-        if (rwFailure == null && roFailure == null) {
-            return LegOutcome.OK;
-        }
-
-        return new LegOutcome(rwFailure, roFailure);
+        return rwFailure == null ? LegOutcome.OK : new LegOutcome(rwFailure);
     }
 
     /**
@@ -3038,7 +3025,8 @@ public class LoadBalanceConnection extends CUBRIDConnection {
      * has no value or no leg is bound yet; a leg opened later gets it from {@link
      * #applySessionStateTo}.
      */
-    private <V> LegOutcome putOnLegs(final SessionProperties.Property<V> property) {
+    private <V> LegOutcome putOnLegs(final SessionProperties.Property<V> property)
+            throws SQLException {
         final V value = property.get();
         if (value == null || !isSessionInitialized()) {
             return LegOutcome.OK;

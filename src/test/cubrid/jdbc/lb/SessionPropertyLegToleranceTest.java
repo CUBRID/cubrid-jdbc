@@ -155,10 +155,10 @@ public final class SessionPropertyLegToleranceTest {
     }
 
     /**
-     * When both legs fail, the read failure the caller would not see is attached to the write one.
+     * r9 m5: when both legs fail, the caller sees the write failure and the read leg is dropped.
      */
     @Test
-    public void readLegFailureMaskedByTheWriteFailureIsAttachedToIt() throws Exception {
+    public void readLegFailingWithTheWriteLegIsDropped() throws Exception {
         LoadBalanceConnection connection = bound();
         rwFails = true;
         roFails = true;
@@ -168,9 +168,9 @@ public final class SessionPropertyLegToleranceTest {
             fail("the write leg's failure must still reach the caller");
         } catch (SQLException propagated) {
             assertSame("the caller sees the write failure", rwBoom, propagated);
-            assertEquals(1, propagated.getSuppressed().length);
-            assertSame("the masked read failure", roBoom, propagated.getSuppressed()[0]);
         }
+
+        assertNull(boundReadLeg(connection));
     }
 
     @Test
@@ -193,24 +193,21 @@ public final class SessionPropertyLegToleranceTest {
 
     /**
      * The mirror case: the write leg holds the new value, so the logical state must keep it too —
-     * that is what restores the value on the next read leg the session binds.
+     * that is what restores the value on the next read leg the session binds. r9 m5: core never
+     * reaches a read node, so the setter succeeds and the read leg is dropped.
      */
     @Test
     public void logicalValueSurvivesAReadLegOnlyFailure() throws Exception {
         LoadBalanceConnection connection = bound();
         roFails = true;
 
-        try {
-            connection.setLockTimeout(9);
-            fail("a read-leg failure must still reach the caller");
-        } catch (SQLException propagated) {
-            assertSame("the caller sees the read failure", roBoom, propagated);
-        }
+        connection.setLockTimeout(9);
 
         assertEquals(
                 "the write leg holds it, so the session must too",
                 Integer.valueOf(9),
                 logicalField(connection, "lockTimeout"));
+        assertNull(boundReadLeg(connection));
     }
 
     @Test
@@ -252,17 +249,13 @@ public final class SessionPropertyLegToleranceTest {
         LoadBalanceConnection connection = bound();
         roFails = true;
 
-        try {
-            connection.setCASChangeMode(2);
-            fail("a read-leg failure must still reach the caller");
-        } catch (SQLException propagated) {
-            assertSame("the caller sees the read failure", roBoom, propagated);
-        }
+        connection.setCASChangeMode(2);
 
         assertEquals(
                 "the write leg holds it, so the session must too",
                 Integer.valueOf(2),
                 logicalField(connection, "casChangeMode"));
+        assertNull(boundReadLeg(connection));
     }
 
     @Test
@@ -276,6 +269,11 @@ public final class SessionPropertyLegToleranceTest {
         assertEquals(1, roCasChangeModes.get());
         assertEquals(Integer.valueOf(9), logicalField(connection, "lockTimeout"));
         assertEquals(Integer.valueOf(2), logicalField(connection, "casChangeMode"));
+    }
+
+    /** The read leg's own connection, {@code null} once dropped. */
+    private static Connection boundReadLeg(final LoadBalanceConnection connection) {
+        return connection.getConnectionManager().boundConnection(SessionLeg.RO);
     }
 
     /** The value the connection keeps for a session property: a row of its property table. */

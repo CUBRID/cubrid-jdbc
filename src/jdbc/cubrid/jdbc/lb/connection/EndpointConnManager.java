@@ -40,6 +40,7 @@ import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.util.function.Predicate;
 
 /**
  * Session physical JDBC bindings: RW/RO (and failover), prepareStatement, transaction propagation,
@@ -193,15 +194,16 @@ public interface EndpointConnManager {
 
     /**
      * Runs {@code op} on the session's read leg if it is open on its own physical connection. A
-     * read leg lost while running it is dropped and reopens on the next read with the session state
-     * re-applied. Any other failure is the broker rejecting {@code op}, which a reopened leg would
-     * do again, so it is thrown and the leg is kept.
+     * failure {@code dropsLeg} accepts drops the leg, which reopens on the next read with the
+     * session state re-applied. Any other is thrown and the leg is kept.
      *
      * @param opDesc how the operation reads in the drop warning
+     * @param dropsLeg which failures drop the leg
      * @param op the operation to run on the read leg
-     * @throws SQLException the read leg's broker rejected {@code op}
+     * @throws SQLException a failure {@code dropsLeg} does not accept
      */
-    void applyToOpenReadLeg(String opDesc, SessionStateApplier op) throws SQLException;
+    void applyToOpenReadLeg(String opDesc, Predicate<SQLException> dropsLeg, SessionStateApplier op)
+            throws SQLException;
 
     void commitPhyTx() throws SQLException;
 

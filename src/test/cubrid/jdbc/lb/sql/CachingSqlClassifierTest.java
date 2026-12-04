@@ -124,6 +124,27 @@ public class CachingSqlClassifierTest {
         }
     }
 
+    /**
+     * r9 m17: a literal as DBLINK's first argument is a connection string whatever it holds: one in
+     * double quotes, a string where ansi_quotes is off, or one whose user name holds a quote.
+     */
+    @Test
+    public void aDblinkConnectionStringInAnyQuoteIsNotKept() {
+        for (String sql :
+                new String[] {
+                    "SELECT * FROM DBLINK(\"h:33000:db:u:s3cret:\", 'SELECT a FROM t') AS t(a INT)",
+                    "SELECT * FROM DBLINK('h:33000:db:o''b:s3cret:', 'SELECT a FROM t') AS t(a INT)",
+                    "SELECT * FROM DBLINK('h:33000:db:o\\'b:s3cret:', 'SELECT a FROM t') AS t(a INT)",
+                    "SELECT * FROM DBLINK( /* c */ \"h:33000:db:u:s3cret:\", 'SELECT a') AS t(a INT)"
+                }) {
+            CountingClassifier delegate = new CountingClassifier();
+            CachingSqlClassifier cache = new CachingSqlClassifier(delegate, 8192);
+            cache.classify(sql);
+            cache.classify(sql);
+            assertEquals(sql, 2, delegate.count);
+        }
+    }
+
     /** r8 m1: a literal in a text that names a password or a login may be one. */
     @Test
     public void aLiteralBesideACredentialWordIsNotKept() {

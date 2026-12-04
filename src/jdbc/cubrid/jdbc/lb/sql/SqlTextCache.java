@@ -140,8 +140,8 @@ final class SqlTextCache<V> {
      * Whether {@code sql} may hold a password: a literal beside the word password or login (r8 m1);
      * a call of add_user, set_password or login, its name quoted or not, or CREATE or ALTER USER or
      * SERVER, the forms the engine hides from its logs (hide_password.cpp); or a DBLINK connection
-     * string ({@code 'host:port:db:user:password:'}). A credential column read with no literal is
-     * kept (r7 m6).
+     * string ({@code 'host:port:db:user:password:'}) in either quote. A credential column read with
+     * no literal is kept (r7 m6).
      */
     private static boolean namesACredential(final String sql) {
         // Either quote, as hide_password reads a literal: '"' is one where ansi_quotes is off.
@@ -176,19 +176,13 @@ final class SqlTextCache<V> {
         return false;
     }
 
-    /** Whether the argument list opening at {@code open} starts with a literal of four ':'. */
+    /**
+     * Whether the argument list opening at {@code open} starts with a literal, in either quote: the
+     * engine reads DBLINK's first argument as a server name or a connection string (r9 m17).
+     */
     private static boolean holdsAConnectionString(final String sql, final int open) {
-        final int quote = SqlLexer.skipWhitespaceAndComments(sql, open + 1);
-        if (quote >= sql.length() || sql.charAt(quote) != '\'') {
-            return false;
-        }
-        int colons = 0;
-        for (int i = quote + 1; i < sql.length() && sql.charAt(i) != '\''; i++) {
-            if (sql.charAt(i) == ':') {
-                colons++;
-            }
-        }
-        return colons >= 4;
+        final int first = SqlLexer.skipWhitespaceAndComments(sql, open + 1);
+        return first < sql.length() && (sql.charAt(first) == '\'' || sql.charAt(first) == '"');
     }
 
     private static boolean holdsIgnoreCase(final String sql, final String word) {

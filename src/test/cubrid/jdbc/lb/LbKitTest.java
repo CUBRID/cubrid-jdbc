@@ -445,6 +445,49 @@ public class LbKitTest {
     }
 
     /**
+     * r9 m8: a closed CALL's getUpdateCount() refuses as core's does, closed by close() or with its
+     * connection, and also after its leg was replaced; open, it says the count it held.
+     */
+    @Test
+    public void aClosedCallsUpdateCountRefusesAsCoresDoes() throws Exception {
+        final Connection core =
+                kit.server.getConnection(
+                        "jdbc:cubrid:" + kit.rw(1) + ":kitdb:::", new Properties());
+        final CallableStatement coreClosed = core.prepareCall("CALL q(?)");
+        coreClosed.close();
+        final CallableStatement coreWithConn = core.prepareCall("CALL q(?)");
+        core.close();
+        assertEquals("core", "-21102", updateCount(coreClosed));
+        assertEquals("core, connection closed", "-21102", updateCount(coreWithConn));
+
+        final Connection lb = kit.open("readWeight=slave:1");
+        final CallableStatement closed = lb.prepareCall("CALL q(?)");
+        closed.close();
+        final CallableStatement withConn = lb.prepareCall("CALL q(?)");
+        lb.close();
+        assertEquals("cs.close()", "-21102", updateCount(closed));
+        assertEquals("conn.close()", "-21102", updateCount(withConn));
+
+        final Connection conn = onTheSiblingWriteLeg();
+        final CallableStatement replaced = conn.prepareCall("CALL q(?)");
+        replaced.setInt(1, 1);
+        replaced.execute();
+        failTheWriteLegBack(conn);
+        replaced.setInt("p1", 2); // prepared again on the new leg, not run
+        assertEquals("open, leg replaced", "1", updateCount(replaced));
+        replaced.close();
+        assertEquals("closed, leg replaced", "-21102", updateCount(replaced));
+    }
+
+    private static String updateCount(final CallableStatement cs) {
+        try {
+            return String.valueOf(cs.getUpdateCount());
+        } catch (SQLException refused) {
+            return String.valueOf(refused.getErrorCode());
+        }
+    }
+
+    /**
      * r6 n2: the CALL prepared again after its leg was replaced has the current-transaction flag
      * core's statement has after its reconnect: what the application set, or true once a run came
      * after it, as core's execution sets it (measured on the sandbox).

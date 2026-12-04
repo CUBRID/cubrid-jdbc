@@ -1708,10 +1708,13 @@ public class LBCallableStatement extends CUBRIDCallableStatement {
 
     /**
      * With the CALL's leg gone, or prepared again and not run since, the count the statement held,
-     * as core's after its reconnect.
+     * as core's after its reconnect. Closed, core's refusal.
      */
     @Override
     public int getUpdateCount() throws SQLException {
+        if (closed()) {
+            return call.getUpdateCount(); // core's refusal
+        }
         if (lastRanSql) {
             return statementDelegate.getUpdateCount();
         }

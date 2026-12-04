@@ -37,6 +37,7 @@ import cubrid.jdbc.lb.config.EndpointTopology;
 import cubrid.jdbc.lb.failover.PhysicalRecoveryContext;
 import cubrid.jdbc.lb.failover.PhysicalRecoveryResult;
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 
@@ -253,6 +254,15 @@ public interface EndpointConnManager {
      * @return the socket, or {@code null} while no write leg is bound
      */
     UConnection publishedWriteSocket();
+
+    /**
+     * The write connection's metadata, taken when that connection was published with its socket.
+     * Core's metadata answers its client-side calls after a network timeout closed the socket, and
+     * core refuses to hand one out then.
+     *
+     * @return the metadata, or {@code null} while no open write connection is published
+     */
+    DatabaseMetaData publishedWriteMetaData();
 
     /**
      * Whether the server's last reply on the bound write connection said a transaction is open

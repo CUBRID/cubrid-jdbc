@@ -372,6 +372,10 @@ public class SimpleEndpointConnManager implements EndpointConnManager {
         return null; // its legs carry no core socket
     }
 
+    public java.sql.DatabaseMetaData publishedWriteMetaData() {
+        return null; // the session asks its write leg for it instead
+    }
+
     public boolean isReadDisplaced() {
         return false;
     }

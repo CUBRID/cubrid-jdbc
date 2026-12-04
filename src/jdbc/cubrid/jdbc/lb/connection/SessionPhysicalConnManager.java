@@ -50,6 +50,7 @@ import cubrid.jdbc.lb.metrics.MetricsRegistry;
 import cubrid.jdbc.lb.state.RecoveryBackoff;
 import cubrid.jdbc.lb.statement.PreparedSql;
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -177,6 +178,8 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
     // Core's socket of the write connection rwSocketOf, as of the last publishRwSocket; read
     // without a lock by isLegClosedUnderneath. Null for a stub connection without one.
     private volatile UConnection rwSocket;
+    // That connection's metadata, published with rwSocket; see publishedWriteMetaData.
+    private volatile DatabaseMetaData rwMetaData;
     private Connection rwSocketOf;
     private final UnreachableEndpoints unreachFilter;
     // Pool-shared probe scheduler for backoff-bypass recovery; injected via openFromSettings.
@@ -974,6 +977,20 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
         }
         rwSocketOf = rw;
         rwSocket = socketOf(rw);
+        rwMetaData = metaDataOf(rw);
+    }
+
+    private static DatabaseMetaData metaDataOf(final Connection physical) {
+        if (physical == null) {
+            return null;
+        }
+        try {
+            return physical.getMetaData(); // core asks no server for it
+        } catch (SQLException closed) {
+            return null;
+        } catch (RuntimeException stub) {
+            return null;
+        }
     }
 
     private static UConnection socketOf(final Connection physical) {
@@ -1111,6 +1128,10 @@ public final class SessionPhysicalConnManager implements EndpointConnManager {
 
     public UConnection publishedWriteSocket() {
         return rwSocket;
+    }
+
+    public DatabaseMetaData publishedWriteMetaData() {
+        return rwMetaData;
     }
 
     private void noteIfClosedUnderneath(final Connection physical) {

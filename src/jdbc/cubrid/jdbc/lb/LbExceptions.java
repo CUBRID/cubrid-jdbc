@@ -32,6 +32,7 @@ package cubrid.jdbc.lb;
 
 import cubrid.jdbc.driver.CUBRIDException;
 import cubrid.jdbc.driver.CUBRIDJDBCErrorCode;
+import cubrid.jdbc.jci.UErrorCode;
 import java.io.IOException;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
@@ -41,7 +42,7 @@ public final class LbExceptions {
 
     private LbExceptions() {}
 
-    static CUBRIDException connectionClosed() {
+    public static CUBRIDException connectionClosed() {
         return new CUBRIDException(CUBRIDJDBCErrorCode.connection_closed);
     }
 
@@ -161,12 +162,48 @@ public final class LbExceptions {
         return withDetail(LbJDBCErrorCode.lb_topology_invalid, detail, null);
     }
 
-    public static CUBRIDException physicalNotBound(final String endpointId) {
-        return withDetail(LbJDBCErrorCode.lb_physical_not_bound, "endpointId=" + endpointId, null);
+    /**
+     * Core's error for a broker it cannot reach, for a read leg LB leaves undialed: its node is
+     * listed unreachable and another session holds the probe.
+     *
+     * @param endpointId the node's endpoint
+     * @return the failure, which moves the read leg as a failed dial does
+     */
+    public static CUBRIDException readLegUnreachable(final String endpointId) {
+        return new LbException(
+                UErrorCode.codeToMessage(UErrorCode.ER_CONNECTION)
+                        + " endpoint="
+                        + endpointId
+                        + " is listed unreachable until its probe",
+                UErrorCode.ER_CONNECTION,
+                null);
     }
 
-    public static CUBRIDException noExecutionHistory(final String operation) {
-        return withDetail(LbJDBCErrorCode.lb_stmt_no_execution_history, operation, null);
+    /**
+     * Core's error when every host it tried failed to connect: -21013, with the connection info of
+     * the last host ({@code UClientSideConnection.reconnect}), whatever that host failed with.
+     *
+     * @param last the last host's own failure, from a connect to it alone
+     * @return that failure if it is -21013 already, or -21013 with its connection info
+     */
+    public static SQLException cannotConnect(final SQLException last) {
+        if (last.getErrorCode() == UErrorCode.ER_CONNECTION) {
+            return last;
+        }
+        final String message = last.getMessage() == null ? "" : last.getMessage();
+        int info = message.indexOf("[CAS INFO-");
+        if (info < 0) {
+            info = message.indexOf("[PROXY INFO-");
+        }
+        return new LbException(
+                UErrorCode.codeToMessage(UErrorCode.ER_CONNECTION)
+                        + (info < 0 ? "" : message.substring(info)),
+                UErrorCode.ER_CONNECTION,
+                null);
+    }
+
+    public static CUBRIDException physicalNotBound(final String endpointId) {
+        return withDetail(LbJDBCErrorCode.lb_physical_not_bound, "endpointId=" + endpointId, null);
     }
 
     public static CUBRIDException delegationNotConfigured() {
@@ -190,6 +227,16 @@ public final class LbExceptions {
             detail = detail + ", " + reason;
         }
         return withDetail(LbJDBCErrorCode.lb_broker_candidates_filtered, detail, null);
+    }
+
+    /**
+     * Whether {@code ex} is {@link #brokerGroupExhausted}'s: every candidate of a group failed.
+     *
+     * @param ex the failure
+     * @return whether it is
+     */
+    public static boolean isBrokerGroupExhausted(final SQLException ex) {
+        return ex.getErrorCode() == LbJDBCErrorCode.lb_broker_group_exhausted;
     }
 
     public static CUBRIDException brokerGroupExhausted(

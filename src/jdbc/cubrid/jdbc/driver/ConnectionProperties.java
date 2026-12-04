@@ -541,6 +541,8 @@ public class ConnectionProperties {
     /**
      * The TLS mode this connection runs in: {@code sslmode} when given, otherwise derived from
      * {@code useSSL} so that an URL written before this property existed keeps its behaviour.
+     *
+     * @return the TLS mode
      */
     public SslMode getSslMode() {
         SslMode mode = SslMode.fromLabel(sslMode.getValueAsString());
@@ -736,5 +738,18 @@ public class ConnectionProperties {
 
     public int getPrepStmtCacheSqlLimit() {
         return preparedStmtCacheSqlLimit.getValueAsInteger();
+    }
+
+    /**
+     * Whether the prepared-statement cache keeps a statement of {@code sql}.
+     *
+     * <p>For the driver's load-balance path, which is in another package; it is not an API for
+     * applications.
+     *
+     * @param sql the statement text
+     * @return whether the cache keeps it
+     */
+    public boolean isPrepStmtCache(String sql) {
+        return getPrepStmtCache() && sql.length() <= getPrepStmtCacheSqlLimit();
     }
 }

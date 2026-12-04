@@ -34,8 +34,8 @@ import cubrid.jdbc.lb.LbProps;
 import java.util.Properties;
 
 /**
- * JDBC URL and {@link Properties} pair for {@link java.sql.DriverManager#getConnection} to a single
- * broker (physical) endpoint.
+ * JDBC URL and {@link Properties} pair the driver connects with to a single broker (physical)
+ * endpoint.
  */
 public final class JdbcPhyConnSpec {
     private final String jdbcUrl;

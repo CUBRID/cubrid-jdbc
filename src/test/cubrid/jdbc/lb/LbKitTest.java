@@ -1,0 +1,833 @@
+/*
+ * Copyright (C) 2008 Search Solution Corporation.
+ * Copyright (c) 2016 CUBRID Corporation.
+ *
+ * Redistribution and use in source and binary forms, with or without modification,
+ * are permitted provided that the following conditions are met:
+ *
+ * - Redistributions of source code must retain the above copyright notice,
+ *   this list of conditions and the following disclaimer.
+ *
+ * - Redistributions in binary form must reproduce the above copyright notice,
+ *   this list of conditions and the following disclaimer in the documentation
+ *   and/or other materials provided with the distribution.
+ *
+ * - Neither the name of the <ORGANIZATION> nor the names of its contributors
+ *   may be used to endorse or promote products derived from this software without
+ *   specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+ * WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+ * IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT,
+ * INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+ * BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA,
+ * OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+ * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY
+ * OF SUCH DAMAGE.
+ *
+ */
+
+package cubrid.jdbc.lb;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+import cubrid.jdbc.driver.CUBRIDJDBCErrorCode;
+import cubrid.jdbc.driver.KitServer;
+import java.sql.CallableStatement;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.Executors;
+import org.junit.After;
+import org.junit.Test;
+
+/**
+ * LB on the kit cluster. The invariants hold in every scenario. A defect found but not fixed yet is
+ * pinned with {@link #knownDefect}: such a test passes while the defect is there and fails once it
+ * is gone, so the fix turns it into a plain test. None is pinned today.
+ */
+public class LbKitTest {
+    private final LbKit kit = new LbKit(2);
+
+    @After
+    public void tearDown() {
+        kit.close();
+    }
+
+    interface Check {
+        void run() throws Exception;
+    }
+
+    /** Passes while {@code check} fails; fails once the defect {@code issue} is fixed. */
+    static void knownDefect(final String issue, final Check check) throws Exception {
+        try {
+            check.run();
+        } catch (AssertionError stillThere) {
+            return;
+        } catch (SQLException stillThere) {
+            return;
+        }
+        fail(issue + " no longer fails: move this check out of the known defects");
+    }
+
+    static List<Integer> rows(final ResultSet rs) throws SQLException {
+        final List<Integer> out = new ArrayList<Integer>();
+        while (rs.next()) {
+            out.add(rs.getInt(1));
+        }
+        return out;
+    }
+
+    @Test
+    public void readsRunOnTheSlaveWritesOnTheMasterAndCloseLeavesNoLeg() throws Exception {
+        final Connection conn = kit.open("readWeight=slave:1");
+        final Statement st = conn.createStatement();
+
+        assertEquals(3, rows(st.executeQuery("SELECT a FROM t")).size());
+        assertEquals(1, st.executeUpdate("UPDATE t SET a = 1"));
+        assertEquals(Collections.<String>emptyList(), kit.legLeaks());
+
+        conn.close();
+
+        assertEquals(Collections.<String>emptyList(), kit.legLeaks());
+        assertEquals(Collections.emptyList(), kit.server.live());
+        boolean readOnSlave = false;
+        boolean writeOnMaster = false;
+        for (KitServer.Request r : kit.server.requests()) {
+            readOnSlave |= r.what.equals("EXECUTE SELECT a FROM t") && r.endpoint.equals(kit.ro(2));
+            writeOnMaster |=
+                    r.what.equals("EXECUTE UPDATE t SET a = 1") && r.endpoint.equals(kit.rw(1));
+        }
+        assertTrue(kit.server.requests().toString(), readOnSlave && writeOnMaster);
+    }
+
+    @Test
+    public void aSlaveThatGoesAwayDoesNotChangeTheResultOfReads() throws Exception {
+        final Connection conn = kit.open("readWeight=slave:1");
+        final Statement st = conn.createStatement();
+        final List<Integer> before = rows(st.executeQuery("SELECT a FROM t"));
+
+        kit.server.fault(kit.ro(2), KitServer.Fault.REFUSE);
+
+        assertEquals(before, rows(st.executeQuery("SELECT a FROM t")));
+        assertEquals(before, rows(st.executeQuery("SELECT a FROM t")));
+        assertEquals(Collections.<String>emptyList(), kit.legLeaks());
+    }
+
+    @Test
+    public void aWriteLostOnTheMasterIsReportedAndNotRunAgain() throws Exception {
+        final Connection conn = kit.open("readWeight=slave:1");
+        final Statement st = conn.createStatement();
+        st.executeQuery("SELECT a FROM t").close();
+
+        kit.server.fault(kit.rw(1), KitServer.Fault.LOST_ON_REQUEST);
+        try {
+            st.executeUpdate("UPDATE t SET a = 2");
+            fail("a write the master did not answer is reported");
+        } catch (SQLException lost) {
+            assertEquals(cubrid.jdbc.jci.UErrorCode.ER_COMMUNICATION, lost.getErrorCode());
+        }
+        st.executeUpdate("UPDATE t SET a = 3");
+
+        assertEquals(
+                Collections.<String>emptyList(),
+                kit.unrequestedExecutions(
+                        Arrays.asList("UPDATE t SET a = 2", "UPDATE t SET a = 3")));
+        assertEquals(Collections.<String>emptyList(), kit.legLeaks());
+    }
+
+    /**
+     * r5 M3: without the class db_user as its target, {@code CALL login(..)} runs a stored
+     * procedure named login, once, where the application ran it. A login on db_user reaches the
+     * read leg.
+     */
+    @Test
+    public void aProcedureNamedLoginRunsOnceAndALoginReachesTheReadLeg() throws Exception {
+        final Connection conn = kit.open("readWeight=slave:1");
+        final Statement st = conn.createStatement();
+        st.execute("CALL login('alice')");
+        st.execute("CALL login('u', 'pw') ON CLASS db_user");
+        st.execute("CALL login(CLASS db_user, 'v', 'pw')");
+        st.execute("CALL dba.login('w', 'pw') ON CLASS db_user");
+        rows(st.executeQuery("SELECT a FROM t"));
+
+        assertEquals(
+                Collections.<String>emptyList(),
+                kit.unrequestedExecutions(Arrays.asList("CALL login('alice')")));
+        assertEquals(0, kit.runs(kit.ro(2), "CALL login('alice')"));
+        assertEquals(1, kit.runs(kit.ro(2), "CALL login('u', 'pw') ON CLASS db_user"));
+        assertEquals(1, kit.runs(kit.ro(2), "CALL login(CLASS db_user, 'v', 'pw')"));
+        assertEquals(1, kit.runs(kit.ro(2), "CALL dba.login('w', 'pw') ON CLASS db_user"));
+    }
+
+    /**
+     * r6 M3: a login whose password has a backslash runs on the read leg and on the write leg a
+     * failover opens as written. The server refuses the password with the backslash rewritten.
+     */
+    @Test
+    public void aLoginWithABackslashInItsPasswordIsReplayedAsWritten() throws Exception {
+        final String login = "CALL login('alice', 'Pa\\ss1') ON CLASS db_user";
+        kit.server.failStatement(login.replace("\\s", "__"), -171);
+        final Connection conn = kit.open("readWeight=slave:1");
+        final Statement st = conn.createStatement();
+        st.execute(login);
+        rows(st.executeQuery("SELECT a FROM t"));
+        kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
+        try {
+            st.executeUpdate("UPDATE t SET a = 0");
+            fail("the write broker went away under the write");
+        } catch (SQLException lost) {
+            // a write sent is not run again
+        }
+
+        st.executeUpdate("UPDATE t SET a = 1");
+
+        assertEquals(1, kit.runs(kit.ro(2), login));
+        assertEquals(1, kit.runs(kit.rw(2), login));
+        assertEquals(1, kit.runs(kit.rw(2), "UPDATE t SET a = 1"));
+        for (KitServer.Request r : kit.server.requests()) {
+            assertTrue(r.toString(), r.what.indexOf("Pa__s1") < 0);
+        }
+    }
+
+    /**
+     * r7 m12: an index outside the placeholders fails with core's code. Prepared, the setter fails
+     * as core's does. With the prepare deferred (the read broker is down at prepareStatement) the
+     * setter has no statement to check on, so the check is the execution's (spec §15.5.6): it is
+     * core's, on the statement prepared then, not a copy that also counted a {@code ?} in a
+     * literal.
+     */
+    @Test
+    public void anIndexOutsideThePlaceholdersFailsWithCoresCode() throws Exception {
+        final Connection conn = kit.open("readWeight=slave:1");
+        final String sql = "SELECT a FROM t WHERE a = ? AND b = ?";
+        try {
+            conn.prepareStatement(sql).setInt(3, 3);
+            fail("prepared: the setter checks the index");
+        } catch (SQLException outside) {
+            assertEquals(CUBRIDJDBCErrorCode.invalid_index, outside.getErrorCode());
+        }
+
+        kit.server.fault(kit.ro(2), KitServer.Fault.REFUSE);
+        final PreparedStatement deferred = conn.prepareStatement(sql);
+        deferred.setInt(1, 1);
+        deferred.setInt(3, 3); // nothing to check on yet
+        try {
+            deferred.executeQuery();
+            fail("the execution checks the index");
+        } catch (SQLException outside) {
+            assertEquals(CUBRIDJDBCErrorCode.invalid_index, outside.getErrorCode());
+        }
+    }
+
+    /**
+     * r7 m3: a parameter whose value {@code \'} escapes was quoted again on the write leg a
+     * failover opens; the server refused that replay (-493), so no write leg could open and every
+     * write failed until close. Only a server with {@code no_backslash_escapes=no} reads that
+     * value, and a SET one reading of a backslash finds is not replayed (r9 C1, spec 15.3): the leg
+     * opens.
+     */
+    @Test
+    public void aParameterWithABackslashDoesNotKeepANewWriteLegFromOpening() throws Exception {
+        final String set = "SET SYSTEM PARAMETERS 'timezone=\\'Asia/Seoul\\''";
+        kit.server.failStatement("SET SYSTEM PARAMETERS 'timezone=\\''Asia/Seoul\\'''", -493);
+        final Connection conn = kit.open("readWeight=slave:1");
+        final Statement st = conn.createStatement();
+        st.execute(set);
+        kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
+        try {
+            st.executeUpdate("UPDATE t SET a = 0");
+            fail("the write broker went away under the write");
+        } catch (SQLException lost) {
+            // a write sent is not run again
+        }
+
+        st.executeUpdate("UPDATE t SET a = 1");
+
+        assertEquals(0, kit.runs(kit.rw(2), set));
+        assertEquals(1, kit.runs(kit.rw(2), "UPDATE t SET a = 1"));
+    }
+
+    /**
+     * r6 m3: after another statement's failover and failback replaced the leg a CALL ran on, its
+     * results answer as core's do after core reconnects (measured on the sandbox): the count the
+     * statement holds, no result set, an empty keys result, no more results. Its plan fails, as
+     * core's does there.
+     */
+    @Test
+    public void aCallsResultsAfterItsLegWasReplacedAnswerAsCoresAfterItsReconnect()
+            throws Exception {
+        final Connection conn =
+                kit.open("readWeight=slave:1", "writeFailbackProbeIntervalMs", Integer.valueOf(0));
+        final Statement st = conn.createStatement();
+        kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
+        try {
+            st.executeUpdate("UPDATE t SET a = 1");
+            fail("the write broker went away under the write");
+        } catch (SQLException lost) {
+            // a write sent is not run again
+        }
+        st.executeUpdate("UPDATE t SET a = 1");
+        conn.setAutoCommit(false);
+        final CallableStatement cs = conn.prepareCall("CALL q(?)");
+        cs.setInt(1, 1);
+        cs.execute();
+        final int count = cs.getUpdateCount();
+        conn.commit();
+        kit.brokerBack(kit.rw(1));
+        st.executeUpdate("UPDATE t SET a = 2");
+        conn.commit(); // fails the write leg back
+        st.executeUpdate("UPDATE t SET a = 3");
+        assertEquals("the write leg is back", 1, kit.runs(kit.rw(1), "UPDATE t SET a = 3"));
+
+        assertEquals(count, cs.getUpdateCount());
+        assertEquals(null, cs.getResultSet());
+        final ResultSet keys = cs.getGeneratedKeys();
+        assertTrue("an empty keys result", keys != null && !keys.next());
+        assertEquals(false, cs.getMoreResults());
+        assertEquals(-1, cs.getUpdateCount());
+        try {
+            ((cubrid.jdbc.driver.CUBRIDStatement) cs).getQueryplan();
+            fail("core's plan request fails after its reconnect");
+        } catch (SQLException closed) {
+            // core: -21017; LB: the closed statement's own error
+        }
+    }
+
+    /**
+     * r7 m1: after another statement's failback replaced the leg a CALL ran on, its statement
+     * attributes are read and set as core's are, on the statement: no prepare reaches a server, and
+     * the count of its run stays. The CALL prepared again at its next run has them.
+     */
+    @Test
+    public void aCallsAttributesAfterItsLegWasReplacedAskNoServer() throws Exception {
+        final Connection conn = onTheSiblingWriteLeg();
+        final CallableStatement cs = conn.prepareCall("CALL q(?)");
+        cs.setInt(1, 1);
+        cs.setQueryTimeout(7);
+        cs.execute();
+        assertEquals(1, cs.getUpdateCount());
+        failTheWriteLegBack(conn);
+        final int prepares = prepares();
+
+        assertEquals(7, cs.getQueryTimeout());
+        cs.setQueryTimeout(9);
+        cs.setMaxRows(5);
+        cs.setFetchSize(3);
+        cs.setMaxFieldSize(10);
+        assertEquals(9, cs.getQueryTimeout());
+        assertEquals(5, cs.getMaxRows());
+        assertEquals(3, cs.getFetchSize());
+        assertEquals(10, cs.getMaxFieldSize());
+        assertEquals(ResultSet.FETCH_FORWARD, cs.getFetchDirection());
+        assertEquals(ResultSet.TYPE_FORWARD_ONLY, cs.getResultSetType());
+        assertEquals(ResultSet.CONCUR_READ_ONLY, cs.getResultSetConcurrency());
+        assertEquals(ResultSet.CLOSE_CURSORS_AT_COMMIT, cs.getResultSetHoldability());
+        assertEquals(1, cs.getUpdateCount());
+        assertEquals(kit.server.requests().toString(), prepares, prepares());
+
+        cs.execute();
+
+        final Statement physical = (Statement) field(cs, "call");
+        assertEquals(prepares + 1, prepares());
+        assertEquals(9, physical.getQueryTimeout());
+        assertEquals(5, physical.getMaxRows());
+        assertEquals(3, physical.getFetchSize());
+        assertEquals(10, physical.getMaxFieldSize());
+    }
+
+    private static Object field(final Object owner, final String name) throws Exception {
+        final java.lang.reflect.Field f = owner.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(owner);
+    }
+
+    /** A connection whose write leg failed over to node 2, in manual commit. */
+    private Connection onTheSiblingWriteLeg() throws Exception {
+        final Connection conn =
+                kit.open("readWeight=slave:1", "writeFailbackProbeIntervalMs", Integer.valueOf(0));
+        kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
+        try {
+            conn.createStatement().executeUpdate("UPDATE t SET a = 1");
+            fail("the write broker went away under the write");
+        } catch (SQLException lost) {
+            // a write sent is not run again
+        }
+        conn.createStatement().executeUpdate("UPDATE t SET a = 1");
+        conn.setAutoCommit(false);
+        return conn;
+    }
+
+    /** Node 1's write broker is back, and another statement's commit fails the write leg back. */
+    private void failTheWriteLegBack(final Connection conn) throws Exception {
+        conn.commit();
+        kit.brokerBack(kit.rw(1));
+        final Statement st = conn.createStatement();
+        st.executeUpdate("UPDATE t SET a = 2");
+        conn.commit();
+        final int before = kit.runs(kit.rw(1), "UPDATE t SET a = 3");
+        st.executeUpdate("UPDATE t SET a = 3");
+        assertEquals(
+                "the write leg is back", before + 1, kit.runs(kit.rw(1), "UPDATE t SET a = 3"));
+    }
+
+    /**
+     * r6: wasNull() after the CALL's leg was replaced says what the last OUT value read said, as
+     * core's does after its reconnect (it keeps the flag on the statement, and a read that fails
+     * there leaves it).
+     */
+    @Test
+    public void wasNullAfterTheCallsLegWasReplacedIsWhatTheLastReadSaid() throws Exception {
+        for (String routine : new String[] {"q", "nulls"}) {
+            final Connection conn = onTheSiblingWriteLeg();
+            final CallableStatement cs = conn.prepareCall("CALL " + routine + "(?)");
+            cs.setInt(1, 1);
+            cs.execute();
+            cs.getInt(1);
+            final boolean wasNull = cs.wasNull();
+            failTheWriteLegBack(conn);
+
+            assertEquals(routine, wasNull, cs.wasNull());
+            try {
+                cs.getInt(1);
+                fail("the OUT value of a run on the replaced leg");
+            } catch (SQLException gone) {
+                // core: -21017; LB: -21103
+            }
+            assertEquals(routine, wasNull, cs.wasNull());
+        }
+    }
+
+    /**
+     * r6 n2: the CALL prepared again after its leg was replaced has the current-transaction flag
+     * core's statement has after its reconnect: what the application set, or true once a run came
+     * after it, as core's execution sets it (measured on the sandbox).
+     */
+    @Test
+    public void aCallPreparedAgainHasTheCurrentTransactionFlagCoresStatementHas() throws Exception {
+        for (boolean runAfterSetting : new boolean[] {false, true}) {
+            final Connection conn = onTheSiblingWriteLeg();
+            final CallableStatement cs = conn.prepareCall("CALL q(?)");
+            cs.setInt(1, 1);
+            ((cubrid.jdbc.driver.CUBRIDStatement) cs).setCurrentTransaction(false);
+            if (runAfterSetting) {
+                cs.execute();
+            }
+            failTheWriteLegBack(conn);
+            final int prepared = preparesOn(kit.rw(1), "CALL q(?)");
+            cs.setInt("p1", 2); // core asks the server for the names
+            assertEquals("prepared again", prepared + 1, preparesOn(kit.rw(1), "CALL q(?)"));
+
+            assertEquals(
+                    "run after setting: " + runAfterSetting,
+                    runAfterSetting,
+                    ((cubrid.jdbc.driver.CUBRIDStatement) cs).isFromCurrentTransaction());
+        }
+    }
+
+    /**
+     * r6 n2: SQL the CALL's statement runs makes the flag true as well, as it does on core's one
+     * statement (measured on the sandbox).
+     */
+    @Test
+    public void sqlTheCallsStatementRunsSetsItsCurrentTransactionFlag() throws Exception {
+        final Connection conn = kit.open("readWeight=slave:1");
+        final CallableStatement cs = conn.prepareCall("CALL q(?)");
+        ((cubrid.jdbc.driver.CUBRIDStatement) cs).setCurrentTransaction(false);
+        cs.execute("UPDATE t SET a = 1");
+
+        assertTrue(((cubrid.jdbc.driver.CUBRIDStatement) cs).isFromCurrentTransaction());
+    }
+
+    /**
+     * r6: a prepared statement's plan after its leg was replaced fails, as core's does after its
+     * reconnect (-21017: its prepared server statement is gone). A Statement's has no plan there,
+     * in core too.
+     */
+    @Test
+    public void aPreparedStatementsPlanAfterItsLegWasReplacedFailsAsCores() throws Exception {
+        final Connection conn = onTheSiblingWriteLeg();
+        final PreparedStatement ps = conn.prepareStatement("UPDATE t SET a = 4");
+        ps.executeUpdate();
+        final Statement st = conn.createStatement();
+        st.executeUpdate("UPDATE t SET a = 5");
+        failTheWriteLegBack(conn);
+
+        try {
+            ((cubrid.jdbc.driver.CUBRIDStatement) ps).getQueryplan();
+            fail("core's prepared statement has no server statement after its reconnect");
+        } catch (SQLException gone) {
+            // core: -21017; LB: the closed statement's own error
+        }
+        assertEquals("", ((cubrid.jdbc.driver.CUBRIDStatement) st).getQueryplan());
+    }
+
+    /**
+     * r7 m4: a prepared statement that last ran on the read leg has no plan once another statement
+     * moved that leg, by a failover or a failback, as a Statement has none there. Core's connection
+     * reads on the master and keeps the plan; nothing of core's is lost there, so it fails nothing.
+     */
+    @Test
+    public void aPreparedStatementsPlanAfterItsReadLegWasReplacedIsEmpty() throws Exception {
+        for (boolean failBack : new boolean[] {false, true}) {
+            final LbKit three = new LbKit(3);
+            try {
+                final Connection conn =
+                        three.open(
+                                "readWeight=slave:1",
+                                "readFailbackProbeIntervalMs",
+                                Integer.valueOf(0));
+                final PreparedStatement ps = conn.prepareStatement("SELECT a FROM t WHERE a > ?");
+                ps.setInt(1, 0);
+                rows(ps.executeQuery());
+                final int home = physicalThatRan(three, "SELECT a FROM t WHERE a > ? [0]");
+                final String homeRo = endpointOf(three, home);
+                three.server.fault(homeRo, KitServer.Fault.REFUSE);
+                rows(conn.createStatement().executeQuery("SELECT a FROM t"));
+                if (failBack) {
+                    rows(ps.executeQuery()); // on the leg the read moved to
+                    three.brokerBack(homeRo);
+                    for (int i = 0; i < 5; i++) {
+                        rows(conn.createStatement().executeQuery("SELECT a FROM t"));
+                    }
+                    assertEquals(
+                            "the read leg is back home", homeRo, lastEndpoint(three, "SELECT a"));
+                }
+
+                assertEquals(
+                        "failback: " + failBack,
+                        "",
+                        ((cubrid.jdbc.driver.CUBRIDStatement) ps).getQueryplan());
+                assertTrue(!ps.isClosed());
+            } finally {
+                three.close();
+            }
+        }
+    }
+
+    private static int physicalThatRan(final LbKit on, final String what) {
+        for (KitServer.Request r : on.server.requests()) {
+            if (r.code == 0 && r.what.endsWith(" " + what)) {
+                return r.physical;
+            }
+        }
+        throw new AssertionError("ran: " + what + " " + on.server.requests());
+    }
+
+    private static String endpointOf(final LbKit on, final int physical) {
+        for (KitServer.Request r : on.server.requests()) {
+            if (r.physical == physical) {
+                return r.endpoint;
+            }
+        }
+        throw new AssertionError("physical " + physical);
+    }
+
+    private static String lastEndpoint(final LbKit on, final String prefix) {
+        String last = null;
+        for (KitServer.Request r : on.server.requests()) {
+            if (r.code == 0 && r.what.startsWith("EXECUTE " + prefix)) {
+                last = r.endpoint;
+            }
+        }
+        return last;
+    }
+
+    /**
+     * r5 M2: a read leg closed by a fetch timeout is reopened on the next read. When its node stays
+     * silent the reopen fails, the node is listed unreachable and the read moves as a failed read
+     * does; core reads on the master and never sees the slave. Later reads do not dial the node.
+     */
+    @Test
+    public void aSilentReadNodeIsLeftAfterOneFailedReopen() throws Exception {
+        final Connection conn = kit.open("readWeight=slave:1");
+        conn.setNetworkTimeout(Executors.newSingleThreadExecutor(), 1000);
+        final Statement st = conn.createStatement();
+        final List<Integer> expected = rows(st.executeQuery("SELECT a FROM t"));
+
+        final ResultSet rs = st.executeQuery("SELECT a FROM t");
+        assertTrue(rs.next());
+        kit.server.fault(kit.ro(2), KitServer.Fault.DIAL_TIMEOUT);
+        try {
+            rows(rs);
+            fail("a cursor on the node that went silent fails, as documented in spec 15.5.5");
+        } catch (SQLException documented) {
+            // the read in flight is lost
+        }
+
+        assertEquals(expected, rows(st.executeQuery("SELECT a FROM t")));
+        final int dials = kit.server.dials(kit.ro(2));
+        assertEquals(expected, rows(st.executeQuery("SELECT a FROM t")));
+        assertEquals("the silent node is not dialed again", dials, kit.server.dials(kit.ro(2)));
+        assertEquals(Collections.<String>emptyList(), kit.legLeaks());
+    }
+
+    /**
+     * r5 M2, the other way a read leg goes: a setter that times out on it drops it. The next read
+     * reopens it; when its node stays silent the read moves, as above.
+     */
+    @Test
+    public void aReadLegDroppedByASetterMovesWhenItsNodeStaysSilent() throws Exception {
+        final Connection conn = kit.open("readWeight=slave:1");
+        conn.setNetworkTimeout(Executors.newSingleThreadExecutor(), 1000);
+        final Statement st = conn.createStatement();
+        final List<Integer> expected = rows(st.executeQuery("SELECT a FROM t"));
+
+        kit.server.fault(kit.ro(2), KitServer.Fault.DIAL_TIMEOUT);
+        conn.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+
+        assertEquals(expected, rows(st.executeQuery("SELECT a FROM t")));
+        final int dials = kit.server.dials(kit.ro(2));
+        assertEquals(expected, rows(st.executeQuery("SELECT a FROM t")));
+        assertEquals("the silent node is not dialed again", dials, kit.server.dials(kit.ro(2)));
+        assertEquals(Collections.<String>emptyList(), kit.legLeaks());
+    }
+
+    /**
+     * r5 m16: an open result of a CALL holds RW failback until it closes. Core's commit leaves it
+     * open here (ISSUE-34 skips the CALL after a removed PreparedStatement).
+     */
+    @Test
+    public void anOpenCallResultHoldsFailbackUntilItCloses() throws Exception {
+        final LoadBalanceConnection conn =
+                kit.open("readWeight=slave:1", "writeFailbackProbeIntervalMs", Integer.valueOf(0));
+        final Statement st = conn.createStatement();
+        kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
+        try {
+            st.executeUpdate("UPDATE t SET a = 1");
+        } catch (SQLException moved) {
+            // the write leg moves to node 2
+        }
+        st.executeUpdate("UPDATE t SET a = 1");
+        assertEquals(kit.rw(2), conn.getCurrentRwEndpoint().getId());
+        kit.brokerBack(kit.rw(1));
+
+        conn.setAutoCommit(false);
+        final PreparedStatement before =
+                conn.prepareStatement(
+                        "UPDATE t SET a = 2",
+                        ResultSet.TYPE_FORWARD_ONLY,
+                        ResultSet.CONCUR_READ_ONLY,
+                        ResultSet.CLOSE_CURSORS_AT_COMMIT);
+        final CallableStatement cs = conn.prepareCall("CALL q()");
+        before.executeUpdate();
+        final ResultSet call = cs.executeQuery();
+        conn.commit();
+
+        assertTrue("core's commit left the cursor open", !call.isClosed());
+        assertEquals(
+                "failback waits for the cursor", kit.rw(2), conn.getCurrentRwEndpoint().getId());
+        assertEquals(3, rows(call).size());
+
+        call.close();
+        conn.commit();
+        assertEquals(kit.rw(1), conn.getCurrentRwEndpoint().getId());
+    }
+
+    /**
+     * r5 m17: reads that share the write connection (a master-role session, or one whose read
+     * brokers all failed) prepare there. A prepare that times out fails as core's does, with -21031
+     * from prepareStatement, and the session is closed.
+     */
+    @Test
+    public void aPrepareThatTimesOutOnTheWriteConnectionFailsAsOnCore() throws Exception {
+        assertPrepareTimesOutAsOnCore(kit.open("readWeight=master:1"));
+
+        kit.server.fault(kit.ro(1), KitServer.Fault.REFUSE);
+        kit.server.fault(kit.ro(2), KitServer.Fault.REFUSE);
+        kit.brokerBack(kit.rw(1));
+        assertPrepareTimesOutAsOnCore(kit.open("readWeight=slave:1"));
+    }
+
+    private void assertPrepareTimesOutAsOnCore(final Connection conn) throws Exception {
+        conn.setNetworkTimeout(Executors.newSingleThreadExecutor(), 1000);
+        kit.server.fault(kit.rw(1), KitServer.Fault.DIAL_TIMEOUT);
+        try {
+            conn.prepareStatement("SELECT a FROM t");
+            fail("core reports the timeout from prepareStatement");
+        } catch (SQLException timedOut) {
+            assertEquals(cubrid.jdbc.jci.UErrorCode.ER_NETWORK_TIMEOUT, timedOut.getErrorCode());
+        }
+        assertTrue("core's timeout closed the connection", conn.isClosed());
+    }
+
+    /**
+     * r5 m6: a session property that a failover rebinds is set again by the setter, not replayed as
+     * a write; the record says which.
+     */
+    @Test
+    public void aSetterAfterFailoverIsNotRecordedAsAWrite() throws Exception {
+        final Connection conn = kit.open("readWeight=slave:1");
+        kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
+
+        conn.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+
+        assertEquals(kit.rw(2), ((LoadBalanceConnection) conn).getCurrentRwEndpoint().getId());
+        boolean recorded = false;
+        for (String line : kit.log()) {
+            if (line.contains("leg rebound but not replayed")) {
+                recorded = true;
+                assertTrue(line, !line.contains("write may already have been applied"));
+                assertTrue(line, line.contains("session property"));
+            }
+        }
+        assertTrue(kit.log().toString(), recorded);
+    }
+
+    /**
+     * r5 D2: a prepare on the write connection that gets no answer (-21024) fails in
+     * prepareStatement(), as core's does, instead of waiting again in the execution.
+     */
+    @Test
+    public void aWritePrepareThatTimesOutFailsInPrepareStatement() throws Exception {
+        final Connection conn = kit.open("readWeight=slave:1");
+        kit.server.failRequest("PREPARE UPDATE t SET a = 1", cubrid.jdbc.jci.UErrorCode.ER_TIMEOUT);
+        try {
+            conn.prepareStatement("UPDATE t SET a = 1");
+            fail("core reports the timeout from prepareStatement");
+        } catch (SQLException timedOut) {
+            assertEquals(cubrid.jdbc.jci.UErrorCode.ER_TIMEOUT, timedOut.getErrorCode());
+        }
+    }
+
+    /**
+     * r5 D1: two threads share one connection, as JDBC allows. Core runs one statement at a time on
+     * a connection, so a write waits for a read in flight. Here the write ran meanwhile, and when
+     * the read then failed with its broker down, its failure was taken for one of the write leg:
+     * the write connection was replaced by a new server session.
+     */
+    @Test(timeout = 60000)
+    public void aStatementWaitsForAnotherThreadsStatementOnTheSameConnection() throws Exception {
+        final LoadBalanceConnection conn = kit.open("readWeight=slave:1");
+        final String read = "SELECT a FROM t";
+        final String write = "UPDATE t SET a = 1";
+        final KitServer.Hold held = kit.server.hold("EXECUTE " + read);
+        final List<Throwable> failures = Collections.synchronizedList(new ArrayList<Throwable>());
+        final Thread reader = run(conn, read, failures);
+        assertTrue(held.reached.await(10, java.util.concurrent.TimeUnit.SECONDS));
+        final Thread writer = run(conn, write, failures);
+        writer.join(500);
+        final boolean wroteMeanwhile = sent("EXECUTE " + write);
+
+        kit.server.fault(kit.ro(2), KitServer.Fault.REFUSE);
+        held.release.countDown();
+        reader.join();
+        writer.join();
+        final Statement next = conn.createStatement();
+        next.executeUpdate(write);
+        next.close();
+
+        assertEquals("[]", failures.toString());
+        assertTrue("the write ran while the read was in flight", !wroteMeanwhile);
+        assertEquals("the write leg kept its connection", 1, kit.server.dials(kit.rw(1)));
+        for (String line : kit.log()) {
+            assertTrue(line, line.indexOf("failed=" + kit.rw(1)) < 0);
+        }
+    }
+
+    private static Thread run(
+            final Connection conn, final String sql, final List<Throwable> failures) {
+        final Thread t =
+                new Thread(
+                        new Runnable() {
+                            public void run() {
+                                try {
+                                    final Statement s = conn.createStatement();
+                                    s.execute(sql);
+                                    s.close();
+                                } catch (Throwable e) {
+                                    failures.add(e);
+                                }
+                            }
+                        });
+        t.start();
+        return t;
+    }
+
+    /**
+     * r7 M2: a master-read session's read leg sits on a slave's read broker while the write leg is
+     * back home. When that broker fails, the read leg climbs to its home, the write endpoint, and
+     * shares the write connection there, as core's one connection keeps its session: it does not
+     * open a second connection on that endpoint, which would take the write connection's place.
+     */
+    @Test
+    public void aReadLegClimbingHomeToTheWriteEndpointKeepsTheWriteSession() throws Exception {
+        final Connection conn =
+                kit.open(
+                        "readWeight=master:1",
+                        "writeFailbackProbeIntervalMs",
+                        Integer.valueOf(0),
+                        "readFailbackProbeIntervalMs",
+                        Integer.valueOf(600000));
+        final Statement st = conn.createStatement();
+        st.executeQuery("SELECT a FROM t").close();
+        kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
+        st.executeQuery("SELECT a FROM t").close(); // the read leg moves to node 2's read broker
+        kit.brokerBack(kit.rw(1));
+        st.executeUpdate("UPDATE t SET a = 1"); // the write leg fails back home
+        st.execute("SET @z = 9");
+        kit.server.fault(kit.ro(2), KitServer.Fault.REFUSE);
+
+        st.executeQuery("SELECT b FROM t").close(); // the read leg climbs home
+        st.executeQuery("SELECT @z").close();
+
+        final int session = physicalThatRan("SET @z = 9");
+        assertEquals("one session for SET and SELECT", session, physicalThatRan("SELECT @z"));
+        for (KitServer.Request r : kit.server.requests()) {
+            assertTrue(
+                    "the write connection was closed: " + r,
+                    !(r.physical == session && r.what.equals("CLOSE")));
+        }
+        assertEquals(Collections.emptyList(), kit.legLeaks());
+    }
+
+    private int physicalThatRan(final String sql) {
+        int found = -1;
+        for (KitServer.Request r : kit.server.requests()) {
+            if (r.code == 0 && r.what.endsWith(" " + sql)) {
+                found = r.physical;
+            }
+        }
+        assertTrue("ran: " + sql, found >= 0);
+        return found;
+    }
+
+    private int prepares() {
+        int n = 0;
+        for (KitServer.Request r : kit.server.requests()) {
+            if (r.what.startsWith("PREPARE ")) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private int preparesOn(final String endpoint, final String sql) {
+        int n = 0;
+        for (KitServer.Request r : kit.server.requests()) {
+            if (r.endpoint.equals(endpoint) && r.what.equals("PREPARE " + sql)) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private boolean sent(final String what) {
+        for (KitServer.Request r : kit.server.requests()) {
+            if (r.what.equals(what)) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

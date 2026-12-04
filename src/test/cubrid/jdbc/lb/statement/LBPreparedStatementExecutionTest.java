@@ -287,19 +287,6 @@ public class LBPreparedStatementExecutionTest {
         assertFalse(context.containsPrefix("setBigDecimal:"));
     }
 
-    /** JDBC has a PreparedStatement refuse the Statement forms that take SQL; core does now. */
-    @Test
-    public void assertStatementFormsThatTakeSqlAreRefused() throws Exception {
-        LBPreparedStatement statement =
-                (LBPreparedStatement) connection.prepareStatement("SELECT * FROM t WHERE id = ?");
-        try {
-            statement.executeQuery("SELECT 1");
-            fail("a PreparedStatement runs only the SQL it prepared");
-        } catch (java.sql.SQLFeatureNotSupportedException expected) {
-            assertEquals(CUBRIDJDBCErrorCode.not_supported, expected.getErrorCode());
-        }
-    }
-
     @Test
     public void assertP1StreamAndLobSettersAreReplayed() throws Exception {
         LBPreparedStatement statement =
@@ -485,22 +472,6 @@ public class LBPreparedStatementExecutionTest {
         ResultSetMetaData metaData = statement.getMetaData();
         assertNotNull(metaData);
         assertTrue(context.calls.contains("getMetaData"));
-    }
-
-    @Test
-    public void assertParameterMismatchThrowsExplicitSQLException() throws Exception {
-        LBPreparedStatement statement =
-                (LBPreparedStatement) connection.prepareStatement("SELECT * FROM t WHERE id = ?");
-        statement.setInt(2, 5);
-        DelegationContext context = new DelegationContext();
-        statement.setPsProvider(context);
-        try {
-            statement.executeQuery();
-            fail("Expected SQLException");
-        } catch (SQLException ex) {
-            assertTrue(ex.getMessage().contains("Parameter mismatch"));
-            assertFalse(context.calls.contains("executeQuery"));
-        }
     }
 
     /**

@@ -30,48 +30,17 @@
 
 package cubrid.jdbc.lb.failover;
 
-import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import cubrid.jdbc.jci.UErrorCode;
 import cubrid.jdbc.jci.UUnreachableHostList;
 import cubrid.jdbc.lb.config.Endpoint;
-import cubrid.jdbc.lb.config.EndpointTopology;
 import java.net.SocketException;
 import java.sql.SQLException;
-import java.util.Arrays;
-import java.util.Collections;
-import org.junit.After;
 import org.junit.Test;
 
 public class UnreachableEndpointsTest {
-
-    private static final String BAD_RW = "bad-rw:33000";
-    private static final String OK_RW = "ok-rw:33000";
-
-    @After
-    public void tearDown() {
-        UUnreachableHostList.getInstance().remove(BAD_RW);
-        UUnreachableHostList.getInstance().remove(OK_RW);
-    }
-
-    @Test
-    public void collectUnreachableEndpointIdsFromTopology() {
-        UUnreachableHostList.getInstance().add(BAD_RW);
-
-        EndpointTopology topology =
-                new EndpointTopology(
-                        Arrays.asList(new Endpoint("bad-rw", 33000), new Endpoint("ok-rw", 33000)),
-                        Arrays.asList(new Endpoint("ro", 33001)),
-                        Collections.<Endpoint>emptyList());
-
-        UnreachableEndpoints filter = new UnreachableEndpoints();
-        assertTrue(filter.isUnreachable(new Endpoint("bad-rw", 33000)));
-        assertFalse(filter.isUnreachable(new Endpoint("ok-rw", 33000)));
-        assertEquals(1, filter.collectUnreachableEndpointIds(topology).size());
-        assertTrue(filter.collectUnreachableEndpointIds(topology).contains(BAD_RW));
-    }
 
     @Test
     public void shouldMarkUnreachableMatchesCoreAltHostsErrnos() {
@@ -93,7 +62,7 @@ public class UnreachableEndpointsTest {
 
     @Test
     public void markUnreachableRegistersEndpointInSharedList() {
-        UnreachableEndpoints filter = new UnreachableEndpoints();
+        UnreachableEndpoints filter = new UnreachableEndpoints("testdb");
         Endpoint bad = new Endpoint("bad-rw", 33000);
 
         filter.markUnreachable(bad, new SQLException("comm", null, UErrorCode.ER_COMMUNICATION));
@@ -105,7 +74,7 @@ public class UnreachableEndpointsTest {
 
     @Test
     public void markUnreachableIgnoresNonConnectionFailures() {
-        UnreachableEndpoints filter = new UnreachableEndpoints();
+        UnreachableEndpoints filter = new UnreachableEndpoints("testdb");
         Endpoint bad = new Endpoint("bad-rw", 33000);
 
         filter.markUnreachable(bad, new SQLException("syntax", null, -493));
@@ -135,10 +104,44 @@ public class UnreachableEndpointsTest {
                             new SQLException("handshake", null, codes[i])));
         }
 
-        UnreachableEndpoints filter = new UnreachableEndpoints();
+        UnreachableEndpoints filter = new UnreachableEndpoints("testdb");
         Endpoint replica = new Endpoint("replica-so", 36000);
         filter.markUnreachable(replica, new SQLException("delayed", null, -743));
         assertTrue(filter.isUnreachable(replica));
+        filter.markReachable(replica);
+    }
+
+    /**
+     * r7 m9: a broker that refused one database at the handshake answered, and may serve the other
+     * databases on it. The refusal is kept for that database: core's JVM-wide list, which core's
+     * altHosts reconnect skips by host:port, and the sessions of another database do not see it. A
+     * broker that cannot be reached goes on core's list, as core puts it there.
+     */
+    @Test
+    public void aHandshakeRejectionIsKeptForItsDatabaseOnly() {
+        final UnreachableEndpoints db1 = new UnreachableEndpoints("db1");
+        final UnreachableEndpoints db2 = new UnreachableEndpoints("db2");
+        final Endpoint replica = new Endpoint("m9-replica", 36000);
+        try {
+            assertFalse(db1.markUnreachable(replica, new SQLException("delayed", null, -1140)));
+
+            assertTrue(db1.isUnreachable(replica));
+            assertFalse(db2.isUnreachable(replica));
+            assertFalse(UUnreachableHostList.getInstance().contains(replica.getId()));
+            assertTrue(UnreachableEndpoints.isEndpointIdUnreachable(replica.getId()));
+
+            db1.markReachable(replica);
+            assertFalse(db1.isUnreachable(replica));
+            assertFalse(UnreachableEndpoints.isEndpointIdUnreachable(replica.getId()));
+
+            assertTrue(
+                    db1.markUnreachable(
+                            replica, new SQLException("refused", null, UErrorCode.ER_CONNECTION)));
+            assertTrue(UUnreachableHostList.getInstance().contains(replica.getId()));
+            assertTrue(db2.isUnreachable(replica));
+        } finally {
+            db1.markReachable(replica);
+        }
     }
 
     /**

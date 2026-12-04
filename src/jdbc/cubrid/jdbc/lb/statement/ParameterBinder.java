@@ -30,14 +30,22 @@
 
 package cubrid.jdbc.lb.statement;
 
+import cubrid.jdbc.driver.CUBRIDCallableStatement;
 import cubrid.jdbc.driver.CUBRIDPreparedStatement;
 import cubrid.jdbc.lb.LbExceptions;
+import cubrid.jdbc.lb.LoadBalanceConnection;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.CharArrayReader;
+import java.io.CharArrayWriter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
 import java.math.BigDecimal;
 import java.sql.Blob;
+import java.sql.CallableStatement;
 import java.sql.Clob;
+import java.sql.Connection;
 import java.sql.Date;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -46,6 +54,7 @@ import java.sql.Timestamp;
 import java.sql.Types;
 import java.util.Calendar;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 
 /**
  * Stores parameter setter calls and replays them to a target {@link PreparedStatement}.
@@ -56,6 +65,10 @@ import java.util.LinkedHashMap;
  * <p>Replay is what lets one logical PreparedStatement move between physical connections: the
  * parameters bound before a route change or a failover rebind are re-applied to the new physical
  * statement.
+ *
+ * <p>A CallableStatement value set by parameter name is kept by that name and bound by name again:
+ * core asks the server for the names and resolves them on each physical statement, so LB never
+ * learns the position.
  */
 final class ParameterBinder {
     /** Supplies the physical statement a new value is bound to before it is recorded. */
@@ -80,45 +93,90 @@ final class ParameterBinder {
         add(new SetNullOp(parameterIndex, sqlType));
     }
 
+    void recordSetNull(final String parameterName, final int sqlType) throws SQLException {
+        add(new SetNullOp(0, sqlType).named(parameterName));
+    }
+
     void recordSetNull(final int parameterIndex, final int sqlType, final String typeName)
             throws SQLException {
         add(new SetNullTypeNameOp(parameterIndex, sqlType, typeName));
+    }
+
+    void recordSetNull(final String parameterName, final int sqlType, final String typeName)
+            throws SQLException {
+        add(new SetNullTypeNameOp(0, sqlType, typeName).named(parameterName));
     }
 
     void recordSetString(final int parameterIndex, final String value) throws SQLException {
         add(new SetStringOp(parameterIndex, value));
     }
 
+    void recordSetString(final String parameterName, final String value) throws SQLException {
+        add(new SetStringOp(0, value).named(parameterName));
+    }
+
     void recordSetInt(final int parameterIndex, final int value) throws SQLException {
         add(new SetIntOp(parameterIndex, value));
+    }
+
+    void recordSetInt(final String parameterName, final int value) throws SQLException {
+        add(new SetIntOp(0, value).named(parameterName));
     }
 
     void recordSetLong(final int parameterIndex, final long value) throws SQLException {
         add(new SetLongOp(parameterIndex, value));
     }
 
+    void recordSetLong(final String parameterName, final long value) throws SQLException {
+        add(new SetLongOp(0, value).named(parameterName));
+    }
+
     void recordSetByte(final int parameterIndex, final byte value) throws SQLException {
         add(new SetByteOp(parameterIndex, value));
+    }
+
+    void recordSetByte(final String parameterName, final byte value) throws SQLException {
+        add(new SetByteOp(0, value).named(parameterName));
     }
 
     void recordSetShort(final int parameterIndex, final short value) throws SQLException {
         add(new SetShortOp(parameterIndex, value));
     }
 
+    void recordSetShort(final String parameterName, final short value) throws SQLException {
+        add(new SetShortOp(0, value).named(parameterName));
+    }
+
     void recordSetDouble(final int parameterIndex, final double value) throws SQLException {
         add(new SetDoubleOp(parameterIndex, value));
+    }
+
+    void recordSetDouble(final String parameterName, final double value) throws SQLException {
+        add(new SetDoubleOp(0, value).named(parameterName));
     }
 
     void recordSetFloat(final int parameterIndex, final float value) throws SQLException {
         add(new SetFloatOp(parameterIndex, value));
     }
 
+    void recordSetFloat(final String parameterName, final float value) throws SQLException {
+        add(new SetFloatOp(0, value).named(parameterName));
+    }
+
     void recordSetBoolean(final int parameterIndex, final boolean value) throws SQLException {
         add(new SetBooleanOp(parameterIndex, value));
     }
 
+    void recordSetBoolean(final String parameterName, final boolean value) throws SQLException {
+        add(new SetBooleanOp(0, value).named(parameterName));
+    }
+
     void recordSetDate(final int parameterIndex, final Date value) throws SQLException {
         add(new SetDateOp(parameterIndex, value));
+    }
+
+    void recordSetDate(final String parameterName, final Date value) throws SQLException {
+        add(new SetDateOp(0, value).named(parameterName));
     }
 
     /**
@@ -134,8 +192,21 @@ final class ParameterBinder {
                                 parameterIndex, (Date) value.clone(), (Calendar) cal.clone()));
     }
 
+    void recordSetDate(final String parameterName, final Date value, final Calendar cal)
+            throws SQLException {
+        add(
+                (value == null || cal == null
+                                ? new SetDateCalOp(0, value, cal)
+                                : new SetDateCalOp(0, (Date) value.clone(), (Calendar) cal.clone()))
+                        .named(parameterName));
+    }
+
     void recordSetTime(final int parameterIndex, final Time value) throws SQLException {
         add(new SetTimeOp(parameterIndex, value));
+    }
+
+    void recordSetTime(final String parameterName, final Time value) throws SQLException {
+        add(new SetTimeOp(0, value).named(parameterName));
     }
 
     void recordSetTime(final int parameterIndex, final Time value, final Calendar cal)
@@ -147,8 +218,21 @@ final class ParameterBinder {
                                 parameterIndex, (Time) value.clone(), (Calendar) cal.clone()));
     }
 
+    void recordSetTime(final String parameterName, final Time value, final Calendar cal)
+            throws SQLException {
+        add(
+                (value == null || cal == null
+                                ? new SetTimeCalOp(0, value, cal)
+                                : new SetTimeCalOp(0, (Time) value.clone(), (Calendar) cal.clone()))
+                        .named(parameterName));
+    }
+
     void recordSetTimestamp(final int parameterIndex, final Timestamp value) throws SQLException {
         add(new SetTimestampOp(parameterIndex, value));
+    }
+
+    void recordSetTimestamp(final String parameterName, final Timestamp value) throws SQLException {
+        add(new SetTimestampOp(0, value).named(parameterName));
     }
 
     /** Core binds a {@code CUBRIDTimestamptz} as it is, ignoring the calendar. */
@@ -161,12 +245,31 @@ final class ParameterBinder {
                                 parameterIndex, (Timestamp) value.clone(), (Calendar) cal.clone()));
     }
 
+    void recordSetTimestamp(final String parameterName, final Timestamp value, final Calendar cal)
+            throws SQLException {
+        add(
+                (value == null || cal == null || value instanceof cubrid.sql.CUBRIDTimestamptz
+                                ? new SetTimestampCalOp(0, value, cal)
+                                : new SetTimestampCalOp(
+                                        0, (Timestamp) value.clone(), (Calendar) cal.clone()))
+                        .named(parameterName));
+    }
+
     void recordSetBigDecimal(final int parameterIndex, final BigDecimal value) throws SQLException {
         add(new SetBigDecimalOp(parameterIndex, value));
     }
 
+    void recordSetBigDecimal(final String parameterName, final BigDecimal value)
+            throws SQLException {
+        add(new SetBigDecimalOp(0, value).named(parameterName));
+    }
+
     void recordSetBytes(final int parameterIndex, final byte[] value) throws SQLException {
         add(new SetBytesOp(parameterIndex, snapshot(value)));
+    }
+
+    void recordSetBytes(final String parameterName, final byte[] value) throws SQLException {
+        add(new SetBytesOp(0, snapshot(value)).named(parameterName));
     }
 
     void recordSetCharacterStream(final int parameterIndex, final Reader reader, final int length)
@@ -176,6 +279,14 @@ final class ParameterBinder {
                         parameterIndex,
                         reader == null ? null : materialize(reader, length),
                         length));
+    }
+
+    void recordSetCharacterStream(final String parameterName, final Reader reader, final int length)
+            throws SQLException {
+        add(
+                new SetCharacterStreamLenIntOp(
+                                0, reader == null ? null : materialize(reader, length), length)
+                        .named(parameterName));
     }
 
     void recordSetBinaryStream(
@@ -188,6 +299,17 @@ final class ParameterBinder {
                         length));
     }
 
+    void recordSetBinaryStream(
+            final String parameterName, final InputStream inputStream, final int length)
+            throws SQLException {
+        add(
+                new SetBinaryStreamLenIntOp(
+                                0,
+                                inputStream == null ? null : materialize(inputStream, length),
+                                length)
+                        .named(parameterName));
+    }
+
     void recordSetAsciiStream(
             final int parameterIndex, final InputStream inputStream, final int length)
             throws SQLException {
@@ -198,21 +320,82 @@ final class ParameterBinder {
                         length));
     }
 
+    void recordSetAsciiStream(
+            final String parameterName, final InputStream inputStream, final int length)
+            throws SQLException {
+        add(
+                new SetAsciiStreamLenIntOp(
+                                0,
+                                inputStream == null ? null : materialize(inputStream, length),
+                                length)
+                        .named(parameterName));
+    }
+
     void recordSetBlob(final int parameterIndex, final Blob value) throws SQLException {
         add(new SetBlobObjOp(parameterIndex, value));
+    }
+
+    void recordSetBlob(final String parameterName, final Blob value) throws SQLException {
+        add(new SetBlobObjOp(0, value).named(parameterName));
+    }
+
+    /**
+     * A LOB made from a stream and bound by name. Core reads the stream to its end, or to {@code
+     * length}, into a LOB it makes on the connection, and binds that LOB by position; LB has no
+     * position, so it keeps what core would read and gives core a stream of it on every statement
+     * it binds, where core makes the LOB again. The whole value is held in memory.
+     *
+     * @param length the byte count to read, {@code null} for to the end
+     */
+    void recordSetBlob(final String parameterName, final InputStream inputStream, final Long length)
+            throws SQLException {
+        add(
+                new SetBlobStreamOp(
+                                inputStream == null ? null : readToLob(inputStream, length), length)
+                        .named(parameterName));
     }
 
     void recordSetClob(final int parameterIndex, final Clob value) throws SQLException {
         add(new SetClobObjOp(parameterIndex, value));
     }
 
+    void recordSetClob(final String parameterName, final Clob value) throws SQLException {
+        add(new SetClobObjOp(0, value).named(parameterName));
+    }
+
+    /** The {@link #recordSetBlob(String, InputStream, Long)} counterpart for character data. */
+    void recordSetClob(final String parameterName, final Reader reader, final Long length)
+            throws SQLException {
+        add(
+                new SetClobReaderOp(reader == null ? null : readToLob(reader, length), length)
+                        .named(parameterName));
+    }
+
+    /**
+     * Core binds the caller's own array and changes it in place under {@code
+     * oracleStyleEmptyString}, so the caller's value goes to the prepared statement; the copy kept
+     * for replay is taken after. The same in every form below and in {@code setCollection}.
+     */
     void recordSetObject(final int parameterIndex, final Object value) throws SQLException {
-        add(new SetObjectOp(parameterIndex, snapshot(value)));
+        bindToCheck(new SetObjectOp(parameterIndex, value));
+        operations.add(new SetObjectOp(parameterIndex, snapshot(value)));
+    }
+
+    void recordSetObject(final String parameterName, final Object value) throws SQLException {
+        bindToCheck(new SetObjectOp(0, value).named(parameterName));
+        operations.add(new SetObjectOp(0, snapshot(value)).named(parameterName));
     }
 
     void recordSetObject(final int parameterIndex, final Object value, final int targetSqlType)
             throws SQLException {
-        add(new SetObjectTypeOp(parameterIndex, snapshot(value), targetSqlType));
+        bindToCheck(new SetObjectTypeOp(parameterIndex, value, targetSqlType));
+        operations.add(new SetObjectTypeOp(parameterIndex, snapshot(value), targetSqlType));
+    }
+
+    void recordSetObject(final String parameterName, final Object value, final int targetSqlType)
+            throws SQLException {
+        bindToCheck(new SetObjectTypeOp(0, value, targetSqlType).named(parameterName));
+        operations.add(new SetObjectTypeOp(0, snapshot(value), targetSqlType).named(parameterName));
     }
 
     void recordSetObject(
@@ -221,13 +404,35 @@ final class ParameterBinder {
             final int targetSqlType,
             final int scaleOrLength)
             throws SQLException {
+        bindToCheck(new SetObjectTypeScaleOp(parameterIndex, value, targetSqlType, scaleOrLength));
         final Object recorded =
                 value instanceof Number
                                 && (targetSqlType == Types.NUMERIC
                                         || targetSqlType == Types.DECIMAL)
                         ? new BigDecimal(value.toString())
                         : snapshot(value);
-        add(new SetObjectTypeScaleOp(parameterIndex, recorded, targetSqlType, scaleOrLength));
+        operations.add(
+                new SetObjectTypeScaleOp(parameterIndex, recorded, targetSqlType, scaleOrLength));
+    }
+
+    void recordSetObject(
+            final String parameterName,
+            final Object value,
+            final int targetSqlType,
+            final int scaleOrLength)
+            throws SQLException {
+        bindToCheck(
+                new SetObjectTypeScaleOp(0, value, targetSqlType, scaleOrLength)
+                        .named(parameterName));
+        final Object recorded =
+                value instanceof Number
+                                && (targetSqlType == Types.NUMERIC
+                                        || targetSqlType == Types.DECIMAL)
+                        ? new BigDecimal(value.toString())
+                        : snapshot(value);
+        operations.add(
+                new SetObjectTypeScaleOp(0, recorded, targetSqlType, scaleOrLength)
+                        .named(parameterName));
     }
 
     void recordSetOID(final int parameterIndex, final cubrid.sql.CUBRIDOID value)
@@ -235,16 +440,8 @@ final class ParameterBinder {
         add(new SetOidOp(parameterIndex, value));
     }
 
-    /**
-     * Core binds the caller's own array and changes it in place under {@code
-     * oracleStyleEmptyString}, so that array goes to the prepared statement; the copy kept for
-     * replay is taken after.
-     */
     void recordSetCollection(final int parameterIndex, final Object[] value) throws SQLException {
-        final PreparedStatement target = bindCheck == null ? null : bindCheck.statement();
-        if (target != null) {
-            new SetCollectionOp(parameterIndex, value).apply(target);
-        }
+        bindToCheck(new SetCollectionOp(parameterIndex, value));
         operations.add(new SetCollectionOp(parameterIndex, snapshot(value)));
     }
 
@@ -253,10 +450,59 @@ final class ParameterBinder {
         add(new SetTimestamptzOp(parameterIndex, value));
     }
 
+    void recordSetTimestamptz(final String parameterName, final cubrid.sql.CUBRIDTimestamptz value)
+            throws SQLException {
+        add(new SetTimestamptzOp(0, value).named(parameterName));
+    }
+
     void recordSetTimestamptz(
             final int parameterIndex, final cubrid.sql.CUBRIDTimestamptz value, final Calendar cal)
             throws SQLException {
         add(new SetTimestamptzCalOp(parameterIndex, value, cal));
+    }
+
+    void recordSetTimestamptz(
+            final String parameterName,
+            final cubrid.sql.CUBRIDTimestamptz value,
+            final Calendar cal)
+            throws SQLException {
+        add(new SetTimestamptzCalOp(0, value, cal).named(parameterName));
+    }
+
+    /**
+     * A CallableStatement's OUT registration, made on the physical statement and kept as the values
+     * are: a statement prepared again after its leg was replaced is registered again.
+     */
+    void recordRegisterOutParameter(final int parameterIndex, final int sqlType)
+            throws SQLException {
+        add(new RegisterOutOp(parameterIndex, sqlType, null, null));
+    }
+
+    void recordRegisterOutParameter(final int parameterIndex, final int sqlType, final int scale)
+            throws SQLException {
+        add(new RegisterOutOp(parameterIndex, sqlType, Integer.valueOf(scale), null));
+    }
+
+    void recordRegisterOutParameter(
+            final int parameterIndex, final int sqlType, final String typeName)
+            throws SQLException {
+        add(new RegisterOutOp(parameterIndex, sqlType, null, typeName));
+    }
+
+    void recordRegisterOutParameter(final String parameterName, final int sqlType)
+            throws SQLException {
+        add(new RegisterOutOp(0, sqlType, null, null).named(parameterName));
+    }
+
+    void recordRegisterOutParameter(final String parameterName, final int sqlType, final int scale)
+            throws SQLException {
+        add(new RegisterOutOp(0, sqlType, Integer.valueOf(scale), null).named(parameterName));
+    }
+
+    void recordRegisterOutParameter(
+            final String parameterName, final int sqlType, final String typeName)
+            throws SQLException {
+        add(new RegisterOutOp(0, sqlType, null, typeName).named(parameterName));
     }
 
     /**
@@ -265,11 +511,15 @@ final class ParameterBinder {
      * without one, the value fails only when it is replayed.
      */
     private void add(final ParameterOperation operation) throws SQLException {
+        bindToCheck(operation);
+        operations.add(operation);
+    }
+
+    private void bindToCheck(final ParameterOperation operation) throws SQLException {
         final PreparedStatement target = bindCheck == null ? null : bindCheck.statement();
         if (target != null) {
             operation.apply(target);
         }
-        operations.add(operation);
     }
 
     /* ===== snapshots: match what core captures at set time =====*/
@@ -373,6 +623,50 @@ final class ParameterBinder {
         }
     }
 
+    /**
+     * Reads what core's LOB setter reads: chunks until a read answers nothing, or {@code length} is
+     * reached ({@code null}: no limit).
+     */
+    private static byte[] readToLob(final InputStream stream, final Long length)
+            throws SQLException {
+        long left = length == null ? Long.MAX_VALUE : length.longValue();
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        final byte[] buf = new byte[8192];
+        try {
+            while (left > 0) {
+                final int read = stream.read(buf, 0, (int) Math.min(left, (long) buf.length));
+                if (read <= 0) {
+                    break;
+                }
+                out.write(buf, 0, read);
+                left -= read;
+            }
+        } catch (IOException e) {
+            throw LbExceptions.streamReadFailed(e);
+        }
+        return out.toByteArray();
+    }
+
+    /** The {@link #readToLob(InputStream, Long)} counterpart for character data. */
+    private static char[] readToLob(final Reader reader, final Long length) throws SQLException {
+        long left = length == null ? Long.MAX_VALUE : length.longValue();
+        final CharArrayWriter out = new CharArrayWriter();
+        final char[] buf = new char[8192];
+        try {
+            while (left > 0) {
+                final int read = reader.read(buf, 0, (int) Math.min(left, (long) buf.length));
+                if (read <= 0) {
+                    break;
+                }
+                out.write(buf, 0, read);
+                left -= read;
+            }
+        } catch (IOException e) {
+            throw LbExceptions.streamReadFailed(e);
+        }
+        return out.toCharArray();
+    }
+
     /** Answers every read with what the caller's stream answered core's one read: -1, 0 or more. */
     private static final class RecordedBytes extends InputStream {
         private final byte[] data;
@@ -426,10 +720,6 @@ final class ParameterBinder {
         return operations.size();
     }
 
-    int getMaxParameterIndex() {
-        return operations.maxParameterIndex();
-    }
-
     ParameterBinder snapshot() {
         ParameterBinder result = new ParameterBinder();
         result.operations.addAllFrom(operations);
@@ -444,16 +734,67 @@ final class ParameterBinder {
         operations.replayTo(target);
     }
 
+    /**
+     * {@code sql} run on another connection with the values recorded now. They are copied, so what
+     * is set afterwards does not change the run.
+     *
+     * @param sql the statement these values are for
+     * @param call whether it is prepared as a CallableStatement
+     * @return what prepares, binds, runs and closes it on a connection
+     */
+    LoadBalanceConnection.BoundRun runOf(final String sql, final boolean call) {
+        final ParameterBinder values = snapshot();
+        return new LoadBalanceConnection.BoundRun() {
+            public void on(final Connection physical) throws SQLException {
+                final PreparedStatement statement =
+                        call ? physical.prepareCall(sql) : physical.prepareStatement(sql);
+                try {
+                    values.replay(statement);
+                    statement.execute();
+                } finally {
+                    statement.close();
+                }
+            }
+        };
+    }
+
     /* ===== operation base =====*/
     private abstract static class ParameterOperation {
 
         final int parameterIndex;
+        // A CallableStatement parameter name, or null for a parameter set by position. Set once,
+        // by named(), before the operation is recorded.
+        String parameterName;
 
         ParameterOperation(final int parameterIndex) {
             this.parameterIndex = parameterIndex;
         }
 
         abstract void apply(PreparedStatement target) throws SQLException;
+
+        /** This operation, bound by {@code name}: core resolves it on every statement. */
+        final ParameterOperation named(final String name) {
+            parameterName = name;
+            return this;
+        }
+
+        /**
+         * One operation is kept per key: a later one at the same key replaces it. Core matches
+         * names without regard to case.
+         */
+        Object key() {
+            return parameterName == null
+                    ? (Object) Integer.valueOf(parameterIndex)
+                    : "name:" + parameterName.toUpperCase(Locale.ROOT);
+        }
+
+        /** The statement a named operation binds on: only a CallableStatement has names. */
+        static CallableStatement byName(final PreparedStatement target) throws SQLException {
+            if (!(target instanceof CallableStatement)) {
+                throw LbExceptions.physicalDelegateFailed("parameter:name", null);
+            }
+            return (CallableStatement) target;
+        }
     }
 
     /* ===== typed operations =====*/ private static final class SetNullOp
@@ -467,7 +808,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setNull(parameterIndex, sqlType);
+            if (parameterName == null) {
+                target.setNull(parameterIndex, sqlType);
+            } else {
+                byName(target).setNull(parameterName, sqlType);
+            }
         }
     }
 
@@ -483,7 +828,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setNull(parameterIndex, sqlType, typeName);
+            if (parameterName == null) {
+                target.setNull(parameterIndex, sqlType, typeName);
+            } else {
+                byName(target).setNull(parameterName, sqlType, typeName);
+            }
         }
     }
 
@@ -497,7 +846,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setString(parameterIndex, value);
+            if (parameterName == null) {
+                target.setString(parameterIndex, value);
+            } else {
+                byName(target).setString(parameterName, value);
+            }
         }
     }
 
@@ -511,7 +864,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setInt(parameterIndex, value);
+            if (parameterName == null) {
+                target.setInt(parameterIndex, value);
+            } else {
+                byName(target).setInt(parameterName, value);
+            }
         }
     }
 
@@ -525,7 +882,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setLong(parameterIndex, value);
+            if (parameterName == null) {
+                target.setLong(parameterIndex, value);
+            } else {
+                byName(target).setLong(parameterName, value);
+            }
         }
     }
 
@@ -539,7 +900,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setByte(parameterIndex, value);
+            if (parameterName == null) {
+                target.setByte(parameterIndex, value);
+            } else {
+                byName(target).setByte(parameterName, value);
+            }
         }
     }
 
@@ -553,7 +918,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setShort(parameterIndex, value);
+            if (parameterName == null) {
+                target.setShort(parameterIndex, value);
+            } else {
+                byName(target).setShort(parameterName, value);
+            }
         }
     }
 
@@ -567,7 +936,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setDouble(parameterIndex, value);
+            if (parameterName == null) {
+                target.setDouble(parameterIndex, value);
+            } else {
+                byName(target).setDouble(parameterName, value);
+            }
         }
     }
 
@@ -581,7 +954,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setFloat(parameterIndex, value);
+            if (parameterName == null) {
+                target.setFloat(parameterIndex, value);
+            } else {
+                byName(target).setFloat(parameterName, value);
+            }
         }
     }
 
@@ -595,7 +972,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setBoolean(parameterIndex, value);
+            if (parameterName == null) {
+                target.setBoolean(parameterIndex, value);
+            } else {
+                byName(target).setBoolean(parameterName, value);
+            }
         }
     }
 
@@ -609,7 +990,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setDate(parameterIndex, value);
+            if (parameterName == null) {
+                target.setDate(parameterIndex, value);
+            } else {
+                byName(target).setDate(parameterName, value);
+            }
         }
     }
 
@@ -625,7 +1010,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setDate(parameterIndex, value, cal);
+            if (parameterName == null) {
+                target.setDate(parameterIndex, value, cal);
+            } else {
+                byName(target).setDate(parameterName, value, cal);
+            }
         }
     }
 
@@ -639,7 +1028,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setTime(parameterIndex, value);
+            if (parameterName == null) {
+                target.setTime(parameterIndex, value);
+            } else {
+                byName(target).setTime(parameterName, value);
+            }
         }
     }
 
@@ -655,7 +1048,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setTime(parameterIndex, value, cal);
+            if (parameterName == null) {
+                target.setTime(parameterIndex, value, cal);
+            } else {
+                byName(target).setTime(parameterName, value, cal);
+            }
         }
     }
 
@@ -669,7 +1066,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setTimestamp(parameterIndex, value);
+            if (parameterName == null) {
+                target.setTimestamp(parameterIndex, value);
+            } else {
+                byName(target).setTimestamp(parameterName, value);
+            }
         }
     }
 
@@ -685,7 +1086,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setTimestamp(parameterIndex, value, cal);
+            if (parameterName == null) {
+                target.setTimestamp(parameterIndex, value, cal);
+            } else {
+                byName(target).setTimestamp(parameterName, value, cal);
+            }
         }
     }
 
@@ -699,7 +1104,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setBigDecimal(parameterIndex, value);
+            if (parameterName == null) {
+                target.setBigDecimal(parameterIndex, value);
+            } else {
+                byName(target).setBigDecimal(parameterName, value);
+            }
         }
     }
 
@@ -713,7 +1122,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setBytes(parameterIndex, value);
+            if (parameterName == null) {
+                target.setBytes(parameterIndex, value);
+            } else {
+                byName(target).setBytes(parameterName, value);
+            }
         }
     }
 
@@ -730,7 +1143,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setCharacterStream(parameterIndex, recorded, length);
+            if (parameterName == null) {
+                target.setCharacterStream(parameterIndex, recorded, length);
+            } else {
+                byName(target).setCharacterStream(parameterName, recorded, length);
+            }
         }
     }
 
@@ -747,7 +1164,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setBinaryStream(parameterIndex, recorded, length);
+            if (parameterName == null) {
+                target.setBinaryStream(parameterIndex, recorded, length);
+            } else {
+                byName(target).setBinaryStream(parameterName, recorded, length);
+            }
         }
     }
 
@@ -764,7 +1185,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setAsciiStream(parameterIndex, recorded, length);
+            if (parameterName == null) {
+                target.setAsciiStream(parameterIndex, recorded, length);
+            } else {
+                byName(target).setAsciiStream(parameterName, recorded, length);
+            }
         }
     }
 
@@ -778,7 +1203,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setBlob(parameterIndex, value);
+            if (parameterName == null) {
+                target.setBlob(parameterIndex, value);
+            } else {
+                byName(target).setBlob(parameterName, value);
+            }
         }
     }
 
@@ -792,7 +1221,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setClob(parameterIndex, value);
+            if (parameterName == null) {
+                target.setClob(parameterIndex, value);
+            } else {
+                byName(target).setClob(parameterName, value);
+            }
         }
     }
 
@@ -807,7 +1240,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setObject(parameterIndex, value);
+            if (parameterName == null) {
+                target.setObject(parameterIndex, value);
+            } else {
+                byName(target).setObject(parameterName, value);
+            }
         }
     }
 
@@ -823,7 +1260,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setObject(parameterIndex, value, targetSqlType);
+            if (parameterName == null) {
+                target.setObject(parameterIndex, value, targetSqlType);
+            } else {
+                byName(target).setObject(parameterName, value, targetSqlType);
+            }
         }
     }
 
@@ -845,7 +1286,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            target.setObject(parameterIndex, value, targetSqlType, scaleOrLength);
+            if (parameterName == null) {
+                target.setObject(parameterIndex, value, targetSqlType, scaleOrLength);
+            } else {
+                byName(target).setObject(parameterName, value, targetSqlType, scaleOrLength);
+            }
         }
     }
 
@@ -888,7 +1333,11 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            requireCubrid(target, "setTimestamptz").setTimestamptz(parameterIndex, value);
+            if (parameterName == null) {
+                requireCubrid(target, "setTimestamptz").setTimestamptz(parameterIndex, value);
+            } else {
+                requireCubridCall(target).setTimestamptz(parameterName, value);
+            }
         }
     }
 
@@ -907,11 +1356,70 @@ final class ParameterBinder {
 
         @Override
         void apply(final PreparedStatement target) throws SQLException {
-            requireCubrid(target, "setTimestamptz").setTimestamptz(parameterIndex, value, cal);
+            if (parameterName == null) {
+                requireCubrid(target, "setTimestamptz").setTimestamptz(parameterIndex, value, cal);
+            } else {
+                requireCubridCall(target).setTimestamptz(parameterName, value, cal);
+            }
         }
     }
 
     /* ===== vendor-only parameter setters =====*/
+    /**
+     * A BLOB core makes from a stream, set by name; see recordSetBlob(String, InputStream, Long).
+     */
+    private static final class SetBlobStreamOp extends ParameterOperation {
+        private final byte[] data;
+        private final Long length;
+
+        SetBlobStreamOp(final byte[] data, final Long length) {
+            super(0);
+            this.data = data;
+            this.length = length;
+        }
+
+        @Override
+        void apply(final PreparedStatement target) throws SQLException {
+            final InputStream stream = data == null ? null : new ByteArrayInputStream(data);
+            if (length == null) {
+                byName(target).setBlob(parameterName, stream);
+            } else {
+                byName(target).setBlob(parameterName, stream, length.longValue());
+            }
+        }
+    }
+
+    /** A CLOB core makes from a reader, set by name. */
+    private static final class SetClobReaderOp extends ParameterOperation {
+        private final char[] data;
+        private final Long length;
+
+        SetClobReaderOp(final char[] data, final Long length) {
+            super(0);
+            this.data = data;
+            this.length = length;
+        }
+
+        @Override
+        void apply(final PreparedStatement target) throws SQLException {
+            final Reader reader = data == null ? null : new CharArrayReader(data);
+            if (length == null) {
+                byName(target).setClob(parameterName, reader);
+            } else {
+                byName(target).setClob(parameterName, reader, length.longValue());
+            }
+        }
+    }
+
+    private static CUBRIDCallableStatement requireCubridCall(final PreparedStatement target)
+            throws SQLException {
+        if (!(target instanceof CUBRIDCallableStatement)) {
+            throw LbExceptions.physicalDelegateFailed("parameter:setTimestamptz", null);
+        }
+
+        return (CUBRIDCallableStatement) target;
+    }
+
     /**
      * Narrows a physical prepared statement to the vendor type the CUBRID-only setters are declared
      * on. Every physical statement a session binds against is prepared by a CUBRID physical
@@ -933,18 +1441,62 @@ final class ParameterBinder {
 
     /* ===== ordering container =====*/
     /**
-     * Records parameter operations keyed by parameter index, so re-binding the same index replaces
-     * the previous value in place (last write wins) while first-insertion order is preserved for
-     * deterministic replay. Map-backed: dedup and add are O(1), {@code snapshot} is O(n).
+     * Records parameter operations keyed by parameter index or name, so re-binding a key replaces
+     * the previous value and moves it to the end: replay applies the operations in the order they
+     * were last made. Map-backed: dedup and add are O(1), {@code snapshot} is O(n).
      */
+    /* ===== CallableStatement =====*/
+    private static final class RegisterOutOp extends ParameterOperation {
+        private final int sqlType;
+        private final Integer scale;
+        private final String typeName;
+
+        RegisterOutOp(
+                final int parameterIndex,
+                final int sqlType,
+                final Integer scale,
+                final String typeName) {
+            super(parameterIndex);
+            this.sqlType = sqlType;
+            this.scale = scale;
+            this.typeName = typeName;
+        }
+
+        @Override
+        Object key() {
+            return "out:" + super.key();
+        }
+
+        @Override
+        void apply(final PreparedStatement target) throws SQLException {
+            final CallableStatement call = (CallableStatement) target;
+            if (parameterName != null) {
+                if (scale != null) {
+                    call.registerOutParameter(parameterName, sqlType, scale.intValue());
+                } else if (typeName != null) {
+                    call.registerOutParameter(parameterName, sqlType, typeName);
+                } else {
+                    call.registerOutParameter(parameterName, sqlType);
+                }
+            } else if (scale != null) {
+                call.registerOutParameter(parameterIndex, sqlType, scale.intValue());
+            } else if (typeName != null) {
+                call.registerOutParameter(parameterIndex, sqlType, typeName);
+            } else {
+                call.registerOutParameter(parameterIndex, sqlType);
+            }
+        }
+    }
+
     private static final class OperationList {
-        private final LinkedHashMap<Integer, ParameterOperation> byIndex =
-                new LinkedHashMap<Integer, ParameterOperation>();
+        private final LinkedHashMap<Object, ParameterOperation> byIndex =
+                new LinkedHashMap<Object, ParameterOperation>();
 
         void add(final ParameterOperation operation) {
-            // LinkedHashMap.put keeps an existing key's position and only replaces its value, which
-            // matches the previous "set in place on re-bind" behavior.
-            byIndex.put(Integer.valueOf(operation.parameterIndex), operation);
+            // The last operation made is replayed last. A name and a position can be one parameter,
+            // which LB cannot tell, and core keeps the last value set to it either way.
+            byIndex.remove(operation.key());
+            byIndex.put(operation.key(), operation);
         }
 
         void addAllFrom(final OperationList other) {
@@ -957,17 +1509,6 @@ final class ParameterBinder {
 
         int size() {
             return byIndex.size();
-        }
-
-        int maxParameterIndex() {
-            int result = 0;
-            for (Integer index : byIndex.keySet()) {
-                if (index.intValue() > result) {
-                    result = index.intValue();
-                }
-            }
-
-            return result;
         }
 
         void replayTo(final PreparedStatement target) throws SQLException {

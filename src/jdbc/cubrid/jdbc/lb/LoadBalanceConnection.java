@@ -944,10 +944,12 @@ public class LoadBalanceConnection extends CUBRIDConnection {
             // One per leg connection, as core runs every execution of a statement on one object.
             private final Map<Connection, Statement> byLeg =
                     new IdentityHashMap<Connection, Statement>();
+            private boolean lastOnWriteConnection = true;
 
             public Statement getStatement(final RouteTarget target, final String rawSql)
                     throws SQLException {
                 Endpoint endpoint = routeStatement(target, rawSql);
+                lastOnWriteConnection = target != RouteTarget.TO_READ_ONLY || lastExecOnRwConn;
                 Connection physical;
                 try {
                     physical = requireConnMgr().getPhyConn(endpoint);
@@ -967,6 +969,11 @@ public class LoadBalanceConnection extends CUBRIDConnection {
                 Statement created = create(physical);
                 byLeg.put(physical, created);
                 return created;
+            }
+
+            @Override
+            public boolean lastOnWriteConnection() {
+                return lastOnWriteConnection;
             }
 
             private Statement create(final Connection physical) throws SQLException {

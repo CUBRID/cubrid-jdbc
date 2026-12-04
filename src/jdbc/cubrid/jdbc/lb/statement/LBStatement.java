@@ -925,7 +925,8 @@ public class LBStatement extends CUBRIDStatement {
             throws SQLException {
         Statement result = legStmt(sql, target);
         applyStmtProps(result);
-        beginExecution(result);
+        // A prepared statement's plan reads the leg it ran on (r9 m9).
+        beginExecution(result, stmtProvider.lastOnWriteConnection());
 
         return result;
     }
@@ -1182,15 +1183,6 @@ public class LBStatement extends CUBRIDStatement {
      * result set even when this one then fails.
      *
      * @param next the physical statement about to run
-     */
-    protected void beginExecution(final Statement next) {
-        beginExecution(next, true);
-    }
-
-    /**
-     * As {@link #beginExecution(Statement)}, for a prepared statement.
-     *
-     * @param next the physical statement about to run
      * @param onWriteConnection whether it is on the write leg's connection, as core's is
      */
     void beginExecution(final Statement next, final boolean onWriteConnection) {
@@ -1404,6 +1396,16 @@ public class LBStatement extends CUBRIDStatement {
     public interface PhysicalStmtProvider {
 
         Statement getStatement(RouteTarget target, String rawSql) throws SQLException;
+
+        /**
+         * Whether the statement {@link #getStatement} returned last is on the write leg's
+         * connection, which core's one connection is: a read the read leg serves is not.
+         *
+         * @return whether it is on the write leg's connection
+         */
+        default boolean lastOnWriteConnection() {
+            return true;
+        }
     }
 
     private static final class UnsupportedStmtProvider implements PhysicalStmtProvider {

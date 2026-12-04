@@ -594,6 +594,29 @@ public class LbKitTest {
         }
     }
 
+    /**
+     * r9 m9: the same once the prepared statement last ran a SQL text of its own on the read leg,
+     * which LB runs on a plain statement there: that one is recorded on the read leg too.
+     */
+    @Test
+    public void aPreparedStatementsPlanAfterItsSqlTextsReadLegWasReplacedIsEmpty()
+            throws Exception {
+        final LbKit three = new LbKit(3);
+        try {
+            final Connection conn = three.open("readWeight=slave:1");
+            final PreparedStatement ps = conn.prepareStatement("SELECT a FROM t WHERE a > ?");
+            rows(ps.executeQuery("SELECT b FROM t"));
+            final String homeRo = endpointOf(three, physicalThatRan(three, "SELECT b FROM t"));
+            three.server.fault(homeRo, KitServer.Fault.REFUSE);
+            rows(conn.createStatement().executeQuery("SELECT a FROM t"));
+
+            assertEquals("", ((cubrid.jdbc.driver.CUBRIDStatement) ps).getQueryplan());
+            assertTrue(!ps.isClosed());
+        } finally {
+            three.close();
+        }
+    }
+
     private static int physicalThatRan(final LbKit on, final String what) {
         for (KitServer.Request r : on.server.requests()) {
             if (r.code == 0 && r.what.endsWith(" " + what)) {

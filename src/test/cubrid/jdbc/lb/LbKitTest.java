@@ -81,11 +81,13 @@ public class LbKitTest {
         fail(issue + " no longer fails: move this check out of the known defects");
     }
 
+    /** The rows of {@code rs}, closed after the last as an application closes it. */
     static List<Integer> rows(final ResultSet rs) throws SQLException {
         final List<Integer> out = new ArrayList<Integer>();
         while (rs.next()) {
             out.add(rs.getInt(1));
         }
+        rs.close(); // core's stays open after its last row
         return out;
     }
 
@@ -125,16 +127,28 @@ public class LbKitTest {
         assertEquals(Collections.<String>emptyList(), kit.legLeaks());
     }
 
+    /**
+     * r9 m21: a write the master did not answer inside a transaction is reported (-21003), not run
+     * again and not moved; the commit fails on the lost socket, as core's (sandbox 2026-12-04).
+     */
     @Test
     public void aWriteLostOnTheMasterIsReportedAndNotRunAgain() throws Exception {
         final Connection conn = kit.open("readWeight=slave:1");
         final Statement st = conn.createStatement();
         st.executeQuery("SELECT a FROM t").close();
+        conn.setAutoCommit(false);
+        st.executeUpdate("UPDATE t SET a = 1");
 
         kit.server.fault(kit.rw(1), KitServer.Fault.LOST_ON_REQUEST);
         try {
             st.executeUpdate("UPDATE t SET a = 2");
             fail("a write the master did not answer is reported");
+        } catch (SQLException lost) {
+            assertEquals(cubrid.jdbc.jci.UErrorCode.ER_COMMUNICATION, lost.getErrorCode());
+        }
+        try {
+            conn.commit();
+            fail("the commit goes to the lost socket");
         } catch (SQLException lost) {
             assertEquals(cubrid.jdbc.jci.UErrorCode.ER_COMMUNICATION, lost.getErrorCode());
         }
@@ -144,7 +158,34 @@ public class LbKitTest {
                 Collections.<String>emptyList(),
                 kit.unrequestedExecutions(
                         Arrays.asList(
-                                "SELECT a FROM t", "UPDATE t SET a = 2", "UPDATE t SET a = 3")));
+                                "SELECT a FROM t",
+                                "UPDATE t SET a = 1",
+                                "UPDATE t SET a = 2",
+                                "UPDATE t SET a = 3")));
+        final List<String> lostWrite = new ArrayList<String>();
+        for (KitServer.Request r : kit.server.requests()) {
+            if (r.what.equals("EXECUTE UPDATE t SET a = 2")) {
+                lostWrite.add(r.endpoint);
+            }
+        }
+        assertEquals("sent once, to the master", Arrays.asList(kit.rw(1)), lostWrite);
+        assertEquals(Collections.<String>emptyList(), kit.legLeaks());
+    }
+
+    /**
+     * r9 m21: outside a transaction core sends a write the master did not answer again in the same
+     * call, to the master that answers the reconnect, so the application sees no failure.
+     */
+    @Test
+    public void aWriteLostOnTheMasterOutsideATransactionIsSentAgainByCore() throws Exception {
+        final Connection conn = kit.open("readWeight=slave:1");
+        final Statement st = conn.createStatement();
+        kit.server.fault(kit.rw(1), KitServer.Fault.LOST_ON_REQUEST);
+
+        assertEquals(1, st.executeUpdate("UPDATE t SET a = 2"));
+
+        assertEquals(1, kit.runs(kit.rw(1), "UPDATE t SET a = 2"));
+        assertEquals(0, kit.runs(kit.rw(2), "UPDATE t SET a = 2"));
         assertEquals(Collections.<String>emptyList(), kit.legLeaks());
     }
 
@@ -219,18 +260,13 @@ public class LbKitTest {
         st.execute(login);
         rows(st.executeQuery("SELECT a FROM t"));
         kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
-        try {
-            st.executeUpdate("UPDATE t SET a = 0");
-            fail("the write broker went away under the write");
-        } catch (SQLException lost) {
-            // a write sent is not run again
-        }
 
-        st.executeUpdate("UPDATE t SET a = 1");
+        // Core's reconnect is refused (-21013): LB opens node 2 and runs the write there.
+        st.executeUpdate("UPDATE t SET a = 0");
 
         assertEquals(1, kit.runs(kit.ro(2), login));
         assertEquals(1, kit.runs(kit.rw(2), login));
-        assertEquals(1, kit.runs(kit.rw(2), "UPDATE t SET a = 1"));
+        assertEquals(1, kit.runs(kit.rw(2), "UPDATE t SET a = 0"));
         for (KitServer.Request r : kit.server.requests()) {
             assertTrue(r.toString(), r.what.indexOf("Pa__s1") < 0);
         }
@@ -281,17 +317,12 @@ public class LbKitTest {
         final Statement st = conn.createStatement();
         st.execute(set);
         kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
-        try {
-            st.executeUpdate("UPDATE t SET a = 0");
-            fail("the write broker went away under the write");
-        } catch (SQLException lost) {
-            // a write sent is not run again
-        }
 
-        st.executeUpdate("UPDATE t SET a = 1");
+        // Core's reconnect is refused (-21013): LB opens node 2 and runs the write there.
+        st.executeUpdate("UPDATE t SET a = 0");
 
         assertEquals(0, kit.runs(kit.rw(2), set));
-        assertEquals(1, kit.runs(kit.rw(2), "UPDATE t SET a = 1"));
+        assertEquals(1, kit.runs(kit.rw(2), "UPDATE t SET a = 0"));
     }
 
     /**
@@ -307,13 +338,8 @@ public class LbKitTest {
                 kit.open("readWeight=slave:1", "writeFailbackProbeIntervalMs", Integer.valueOf(0));
         final Statement st = conn.createStatement();
         kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
-        try {
-            st.executeUpdate("UPDATE t SET a = 1");
-            fail("the write broker went away under the write");
-        } catch (SQLException lost) {
-            // a write sent is not run again
-        }
-        st.executeUpdate("UPDATE t SET a = 1");
+        st.executeUpdate("UPDATE t SET a = 1"); // run again on node 2 after core's -21013
+        assertEquals(1, kit.runs(kit.rw(2), "UPDATE t SET a = 1"));
         conn.setAutoCommit(false);
         final CallableStatement cs = conn.prepareCall("CALL q(?)");
         cs.setInt(1, 1);
@@ -393,13 +419,10 @@ public class LbKitTest {
         final Connection conn =
                 kit.open("readWeight=slave:1", "writeFailbackProbeIntervalMs", Integer.valueOf(0));
         kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
-        try {
-            conn.createStatement().executeUpdate("UPDATE t SET a = 1");
-            fail("the write broker went away under the write");
-        } catch (SQLException lost) {
-            // a write sent is not run again
-        }
+        final int before = kit.runs(kit.rw(2), "UPDATE t SET a = 1");
+        // Core's reconnect is refused (-21013): LB opens node 2 and runs the write there.
         conn.createStatement().executeUpdate("UPDATE t SET a = 1");
+        assertEquals(before + 1, kit.runs(kit.rw(2), "UPDATE t SET a = 1"));
         conn.setAutoCommit(false);
         return conn;
     }
@@ -1026,12 +1049,7 @@ public class LbKitTest {
         cs.setInt(1, 1);
         cs.execute();
         conn.commit();
-        for (cubrid.jdbc.driver.KitConnection k : kit.server.live()) {
-            if (k.kitU().node() == kit.server.node(kit.rw(1))) {
-                k.kitU().dropSocket(); // its next request reconnects, and is refused
-            }
-        }
-        kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
+        kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE); // first in its transaction: -21013
 
         cs.setInt(1, 2);
         cs.execute();
@@ -1040,7 +1058,10 @@ public class LbKitTest {
         assertEquals(Arrays.asList(kit.rw(1) + " [1]", kit.rw(2) + " [2]"), callsRun("CALL q(?)"));
     }
 
-    /** r9 m6: a CALL whose answer was lost (-21003) may have run, so it is not run again. */
+    /**
+     * r9 m6: a CALL whose answer was lost (-21003) may have run, so it is not run again. Core
+     * reports that loss inside a transaction only; outside one it sends the CALL again (r9 m21).
+     */
     @Test
     public void aCallWhoseAnswerWasLostIsNotRunAgain() throws Exception {
         final LoadBalanceConnection conn = kit.open("readWeight=slave:1");
@@ -1049,6 +1070,7 @@ public class LbKitTest {
         cs.setInt(1, 1);
         cs.execute();
         conn.commit();
+        conn.createStatement().executeUpdate("UPDATE t SET a = 1"); // a transaction is open
         kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
 
         cs.setInt(1, 2);

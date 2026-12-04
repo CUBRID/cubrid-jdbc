@@ -44,6 +44,7 @@ import java.sql.SQLException;
  * LB's stamping of the reported statement on core result sets is not exercised here.
  */
 public final class KitResultSet extends CUBRIDResultSetWithoutQuery {
+    private static final int ROWS = 3;
     private final KitUConnection socket;
     private int read;
 
@@ -56,14 +57,18 @@ public final class KitResultSet extends CUBRIDResultSetWithoutQuery {
     static KitResultSet of(final KitUConnection socket, final String sql) throws SQLException {
         final KitResultSet rs = new KitResultSet(socket);
         final int base = (sql.hashCode() & 0x7fffffff) % 1000;
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < ROWS; i++) {
             rs.addTuple(new Object[] {Integer.valueOf(base + i)});
         }
         return rs;
     }
 
+    /** After the last row core's answers false and stays open (CUBRIDResultSet.next). */
     @Override
     public synchronized boolean next() throws SQLException {
+        if (!isClosed() && read == ROWS) {
+            return false;
+        }
         if (!isClosed() && read++ > 0) {
             final int code = socket.send("FETCH");
             if (code != 0) {

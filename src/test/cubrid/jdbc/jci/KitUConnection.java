@@ -57,6 +57,7 @@ public class KitUConnection extends UConnection {
     private final Node node;
     private byte[] sessionId;
     private boolean needReconnection;
+    private boolean socketLost;
     private boolean autoCommit = true;
     private boolean active;
     private int isolation = CUBRIDIsolationLevel.TRAN_READ_COMMITTED;
@@ -85,12 +86,21 @@ public class KitUConnection extends UConnection {
     }
 
     /**
-     * The socket is lost, as core's clientSocketClose() leaves it: the connection stays open and
-     * the next request reconnects, in a new server session. Any open transaction is gone.
+     * The socket is lost under a request, as an IOException leaves core's: a request on it fails
+     * with -21003 until core closes it ({@link #dropSocket}). The CAS info, and the transaction it
+     * reported, stay as the last reply left them (UConnection.exchange).
+     */
+    public void loseSocket() {
+        socketLost = true;
+    }
+
+    /**
+     * Core's clientSocketClose(): the connection stays open and the next request reconnects, in a
+     * new server session, which has no transaction.
      */
     public void dropSocket() {
         needReconnection = true;
-        active = false;
+        socketLost = false;
     }
 
     /** A network timeout: core closes the connection for good. */
@@ -115,6 +125,10 @@ public class KitUConnection extends UConnection {
             }
             needReconnection = false;
             sessionId = newSessionId();
+            active = false;
+        } else if (socketLost) {
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            return UErrorCode.ER_COMMUNICATION; // it never reaches the broker
         }
         final int code = node.request(this, what);
         if (code != 0) {
@@ -123,13 +137,42 @@ public class KitUConnection extends UConnection {
         return code;
     }
 
+    /**
+     * A request core sends again in the same call when the socket was lost outside a transaction,
+     * as UStatement.execute and UConnection.prepare do: core closes the socket and reconnects, so a
+     * broker that is gone fails it with -21013. Inside a transaction the loss is the answer.
+     *
+     * @param what the request
+     * @return 0, or the core error code
+     */
+    public int sendAsCoreRetries(final String what) {
+        final boolean firstInTransaction = !active;
+        final int code = send(what);
+        if (code == 0
+                || !ReconnectPolicy.isErrorToReconnect(code)
+                || active && !firstInTransaction) {
+            return code;
+        }
+        dropSocket(); // a CUBRID broker does not reconnect when the server is down
+        return send(what);
+    }
+
+    /**
+     * Core's: nothing while a reconnect is pending; a request on a lost socket fails a commit, and
+     * closes the socket. A rollback reports no failure, as core clears it.
+     */
     @Override
     public void endTransaction(final boolean commit) {
         errorHandler = new UError(this);
-        if (!active) {
+        if (needReconnection || !active) {
             return; // core sends nothing for a CAS with no transaction open
         }
-        send(commit ? "COMMIT" : "ROLLBACK");
+        if (send(commit ? "COMMIT" : "ROLLBACK") != 0) {
+            dropSocket();
+            if (!commit) {
+                errorHandler = new UError(this);
+            }
+        }
         active = false;
     }
 

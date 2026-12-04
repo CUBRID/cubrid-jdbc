@@ -220,40 +220,126 @@ public class KitConformanceTest {
         assertFalse("ISSUE-34: core's loop skips the next statement", skipped.isClosed());
     }
 
-    /** Core keeps the connection after a lost socket and reconnects in a new session. */
+    /**
+     * r9 m21: outside a transaction core closes a lost socket and sends the request again in the
+     * same call (UStatement.execute), reconnecting to the broker that answers. Sandbox 2026-12-04:
+     * an UPDATE after every CAS of the broker was killed succeeded.
+     */
     @Test
-    public void aLostSocketReconnectsOnTheNextRequestInANewSession() throws SQLException {
+    public void aSocketLostOutsideATransactionIsSentAgainInTheSameCall() throws SQLException {
         final Connection c = open();
         final Statement st = c.createStatement();
         final byte[] before = ((CUBRIDConnection) c).getUConnection().getSessionId();
         server.fault("kith:1", KitServer.Fault.LOST_ON_REQUEST);
-        try {
-            st.executeQuery("SELECT 1");
-            fail("the request is lost");
-        } catch (SQLException lost) {
-            assertEquals(UErrorCode.ER_COMMUNICATION, lost.getErrorCode());
-        }
-        assertFalse(c.isClosed());
 
         st.executeQuery("SELECT 1").close();
 
         assertFalse(Arrays.equals(before, ((CUBRIDConnection) c).getUConnection().getSessionId()));
+        assertEquals(2, sent("EXECUTE SELECT 1"));
     }
 
+    /**
+     * r9 m21: the reconnect of that second try is refused when the broker is gone, so the first
+     * call fails with core's connect error. Sandbox 2026-12-04, the broker off: -21013.
+     */
     @Test
     public void aReconnectToAGoneBrokerFailsWithCoresConnectError() throws SQLException {
         final Connection c = open();
         final Statement st = c.createStatement();
         server.fault("kith:1", KitServer.Fault.REFUSE);
-        for (int expected : new int[] {UErrorCode.ER_COMMUNICATION, UErrorCode.ER_CONNECTION}) {
+        for (int i = 0; i < 2; i++) {
             try {
                 st.executeQuery("SELECT 1");
                 fail("the broker is gone");
             } catch (SQLException gone) {
-                assertEquals(expected, gone.getErrorCode());
+                assertEquals(UErrorCode.ER_CONNECTION, gone.getErrorCode());
             }
         }
         assertFalse(c.isClosed());
+    }
+
+    /**
+     * r9 m21: inside a transaction core sends nothing again and keeps the socket: the request and
+     * the commit fail with -21003, the CAS info still reports the transaction until the commit, and
+     * the next request reconnects. A rollback reports no failure (core clears it). Sandbox
+     * 2026-12-04: -21019 (the CAS killed), -21003, commit -21003; rollback succeeded.
+     */
+    @Test
+    public void aSocketLostInsideATransactionFailsTheRequestAndTheCommit() throws SQLException {
+        for (boolean commit : new boolean[] {true, false}) {
+            final Connection c = open();
+            final Statement st = c.createStatement();
+            c.setAutoCommit(false);
+            st.executeUpdate("UPDATE t SET a = 1");
+            server.fault("kith:1", KitServer.Fault.LOST_ON_REQUEST);
+            for (int i = 0; i < 2; i++) {
+                try {
+                    st.executeUpdate("UPDATE t SET a = 2");
+                    fail("the answer is lost");
+                } catch (SQLException lost) {
+                    assertEquals(UErrorCode.ER_COMMUNICATION, lost.getErrorCode());
+                }
+            }
+            assertTrue(((CUBRIDConnection) c).getUConnection().isActive());
+            if (commit) {
+                try {
+                    c.commit();
+                    fail("the commit goes to the lost socket");
+                } catch (SQLException lost) {
+                    assertEquals(UErrorCode.ER_COMMUNICATION, lost.getErrorCode());
+                }
+            } else {
+                c.rollback(); // core clears the failure of a rollback
+            }
+            assertFalse(((CUBRIDConnection) c).getUConnection().isActive());
+
+            st.executeUpdate("UPDATE t SET a = 3");
+        }
+        assertEquals(
+                "once a connection: the second request never left the lost socket",
+                2,
+                sent("EXECUTE UPDATE t SET a = 2"));
+    }
+
+    /** r9 m21: a batch is not sent again (spec 15.5.2, the sandbox 2026-11-25). */
+    @Test
+    public void aBatchLostIsNotSentAgain() throws SQLException {
+        final Connection c = open();
+        final Statement st = c.createStatement();
+        st.addBatch("UPDATE t SET a = 1");
+        server.fault("kith:1", KitServer.Fault.LOST_ON_REQUEST);
+        try {
+            st.executeBatch();
+            fail("the answer is lost");
+        } catch (SQLException lost) {
+            assertEquals(UErrorCode.ER_COMMUNICATION, lost.getErrorCode());
+        }
+        assertEquals(1, sent("BATCH 1 UPDATE t SET a = 1"));
+    }
+
+    /**
+     * r9 m21: core's result set stays open after its last row (CUBRIDResultSet.next). Sandbox
+     * 2026-12-04: next() false, isClosed() false.
+     */
+    @Test
+    public void aResultReadToItsEndStaysOpen() throws SQLException {
+        final ResultSet rs = open().createStatement().executeQuery("SELECT 1");
+        while (rs.next()) {
+            // read to the end
+        }
+        assertFalse(rs.next());
+        assertFalse(rs.isClosed());
+    }
+
+    /** How many times the server received {@code what}. */
+    private int sent(final String what) {
+        int n = 0;
+        for (KitServer.Request r : server.requests()) {
+            if (r.what.equals(what)) {
+                n++;
+            }
+        }
+        return n;
     }
 
     @Test

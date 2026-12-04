@@ -146,11 +146,11 @@ public final class KitServer implements JdbcConnectionFactory {
             }
             switch (fault) {
                 case REFUSE:
-                    c.dropSocket();
+                    c.loseSocket();
                     return UErrorCode.ER_COMMUNICATION;
                 case LOST_ON_REQUEST:
                     fault = Fault.UP; // once: the broker answers the reconnect
-                    c.dropSocket();
+                    c.loseSocket();
                     return UErrorCode.ER_COMMUNICATION;
                 case DIAL_TIMEOUT:
                     c.lose(); // a request to a silent host ends in core's network timeout

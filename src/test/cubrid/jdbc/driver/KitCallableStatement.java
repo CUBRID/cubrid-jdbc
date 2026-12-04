@@ -61,7 +61,7 @@ public class KitCallableStatement extends CUBRIDCallableStatement {
         super(c);
         this.sql = sql;
         this.exec = new KitExec(c, this);
-        final int code = c.kitU().send("PREPARE " + sql);
+        final int code = c.kitU().sendAsCoreRetries("PREPARE " + sql);
         if (code != 0) {
             throw new CUBRIDException(KitUConnection.error(code));
         }

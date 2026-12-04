@@ -64,7 +64,7 @@ final class KitExec {
         owner.setCurrentTransaction(true); // as core's executeCore
         complete();
         final KitUConnection socket = conn.kitU();
-        final int code = socket.send((call ? "CALL " : "EXECUTE ") + sql);
+        final int code = socket.sendAsCoreRetries((call ? "CALL " : "EXECUTE ") + sql);
         if (code != 0) {
             throw new CUBRIDException(KitUConnection.error(code));
         }

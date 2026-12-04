@@ -316,6 +316,30 @@ public class LoadBalanceSettingsFromUrlTest {
     }
 
     /**
+     * r9 m18: with the file, core refuses a user name or a password holding ':' (-21142), as it
+     * puts them in the URL it rebuilds to check the file's options. LB keeps them in the connect
+     * Properties and connects: the spec's 15.6.7 constraint.
+     */
+    @Test
+    public void aCredentialHoldingAColonIsNotCheckedAgainstThePropFile() throws SQLException {
+        final java.util.Properties file = new java.util.Properties();
+        file.setProperty("charSet", "utf-8");
+        final java.util.Properties info = new java.util.Properties();
+        info.setProperty("user", "app");
+        info.setProperty("password", "pa:ss");
+        final LoadBalanceSettings c =
+                LoadBalanceSettings.fromUrl(
+                        LoadBalanceUrlParser.parse(
+                                "jdbc:cubrid:loadbalance://node1,node2/testdb:::"),
+                        info,
+                        file);
+
+        final JdbcPhyConnSpec leg = c.buildPhysicalJdbcSpec(info, new Endpoint("node1", 33000));
+        assertTrue(leg.getJdbcUrl(), leg.getJdbcUrl().contains("testdb:::?"));
+        assertEquals("pa:ss", leg.getConnectionProperties().getProperty("password"));
+    }
+
+    /**
      * r5 m12: core refuses a URL whose options its grammar cannot read, the statement cache options
      * included, and does so before CUBRID_JDBC_PROP replaces them. A stray '?' no longer drops the
      * option after it.

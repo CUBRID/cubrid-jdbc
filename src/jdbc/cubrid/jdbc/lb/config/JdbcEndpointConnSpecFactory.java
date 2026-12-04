@@ -170,7 +170,8 @@ final class JdbcEndpointConnSpecFactory {
         // The user and the password are left out of the physical URL on purpose. They travel in
         // the connect Properties, which the core driver prefers over URL segments: a password
         // cannot leak through what echoes the URL, and a user name the URL cannot carry (one with
-        // ':') connects as on core.
+        // ':') connects as on core. With a CUBRID_JDBC_PROP file core refuses one (-21142) and
+        // this connects: the spec's 15.6.7 constraint (r9 m18).
         sb.append(":::");
         if (physicalQuery != null && physicalQuery.length() > 0) {
             sb.append(physicalQuery);

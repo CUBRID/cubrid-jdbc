@@ -289,7 +289,9 @@ public class LbDistLogTest {
     @Test
     public void aConnectionOpenedWhileTheLastOneClosesKeepsTheShutdownFlush() throws Exception {
         final AtomicInteger liveConnections = LbTestAccess.liveConnections();
-        final int others = liveConnections.getAndSet(0); // connections other tests left open
+        // r9 m19: the class runs in its own JVM (build.xml, build.gradle.kts).
+        assertEquals("runs in its own JVM: setUp's hold only", 1, liveConnections.get());
+        liveConnections.decrementAndGet(); // so the close below is the last one
         final CountDownLatch writingFinal = new CountDownLatch(1);
         final CountDownLatch opened = new CountDownLatch(1);
         final Handler pause =
@@ -345,7 +347,7 @@ public class LbDistLogTest {
             if (next != null) {
                 next.close();
             }
-            liveConnections.addAndGet(others); // what finalize() took off meanwhile stays off
+            liveConnections.incrementAndGet(); // setUp's hold, for tearDown
         }
     }
 

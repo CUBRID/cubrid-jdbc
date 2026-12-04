@@ -135,6 +135,9 @@
         <fileset id="test.classes" dir="${bin-test}">
             <include name="**/*Test.class"/>
             <exclude name="**/*$$*.class"/>
+            <!-- Run below, each in a JVM of its own: they count the JVM's LB connections. -->
+            <exclude name="cubrid/jdbc/lb/LoadBalanceConnectionLogFlushTest.class"/>
+            <exclude name="cubrid/jdbc/lb/report/LbDistLogTest.class"/>
         </fileset>
         <pathconvert property="test.class.names" refid="test.classes" pathsep=" ">
             <chainedmapper>
@@ -145,6 +148,14 @@
         <java classname="org.junit.runner.JUnitCore" fork="yes" failonerror="yes">
             <classpath refid="test.classpath"/>
             <arg line="${test.class.names}"/>
+        </java>
+        <java classname="org.junit.runner.JUnitCore" fork="yes" failonerror="yes">
+            <classpath refid="test.classpath"/>
+            <arg value="cubrid.jdbc.lb.LoadBalanceConnectionLogFlushTest"/>
+        </java>
+        <java classname="org.junit.runner.JUnitCore" fork="yes" failonerror="yes">
+            <classpath refid="test.classpath"/>
+            <arg value="cubrid.jdbc.lb.report.LbDistLogTest"/>
         </java>
         <echo message="OK (ant test passed)"/>
     </target>

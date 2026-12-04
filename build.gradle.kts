@@ -149,9 +149,25 @@ tasks.withType<Test>().configureEach {
     testLogging.exceptionFormat = TestExceptionFormat.FULL
 }
 
+// They count the JVM's LB connections, so a connection another test left open and finalize()
+// closes would break them: each class runs in a JVM of its own.
+val ownJvmClasses = listOf("**/LoadBalanceConnectionLogFlushTest.class", "**/LbDistLogTest.class")
+
+val ownJvmTest by tasks.registering(Test::class) {
+    description = "Runs the tests that count the JVM's LB connections, each class in its own JVM."
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnit()
+    include(ownJvmClasses)
+    forkEvery = 1
+}
+
 tasks.test {
     useJUnit()
     exclude("**/*IT.class")
+    exclude(ownJvmClasses)
+    finalizedBy(ownJvmTest)
 }
 
 val integrationTest by tasks.registering(Test::class) {

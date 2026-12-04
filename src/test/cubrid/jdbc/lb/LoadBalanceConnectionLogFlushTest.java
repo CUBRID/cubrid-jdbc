@@ -68,19 +68,21 @@ public class LoadBalanceConnectionLogFlushTest {
 
     private Logger lbLogger;
     private CapturingHandler captured;
-    // Connections other tests left open, set aside so the count can reach zero here and given back
-    // after: their finalize() takes each off the count, which left at zero went below it.
-    private int othersLive;
 
+    /**
+     * r9 m19: the last close is the count reaching zero, so a connection another test left open
+     * would be closed by its finalize() in the middle of a test here. The class runs in its own JVM
+     * (build.xml, build.gradle.kts) and every test closes what it opens.
+     */
     @Before
     public void setUp() throws Exception {
         LbLogDedup.drain();
-        othersLive = LbTestAccess.liveConnections().getAndSet(0);
         lbLogger = Logger.getLogger("cubrid.jdbc.lb");
         lbLogger.setLevel(Level.ALL);
         lbLogger.setUseParentHandlers(false);
         captured = new CapturingHandler();
         lbLogger.addHandler(captured);
+        assertEquals("runs in its own JVM", 0, LbTestAccess.liveConnections().get());
     }
 
     @After
@@ -89,7 +91,6 @@ public class LoadBalanceConnectionLogFlushTest {
         lbLogger.setLevel(null);
         lbLogger.setUseParentHandlers(true);
         LbLogDedup.drain();
-        LbTestAccess.liveConnections().addAndGet(othersLive);
     }
 
     /**
@@ -100,13 +101,19 @@ public class LoadBalanceConnectionLogFlushTest {
     public void theShutdownFlushLivesAsLongAsAConnection() throws SQLException {
         LoadBalanceConnection first = open();
         LoadBalanceConnection second = open();
-        assertTrue(
-                "an open connection has the shutdown flush", LbTestAccess.exitFlushHook() != null);
+        try {
+            assertTrue(
+                    "an open connection has the shutdown flush",
+                    LbTestAccess.exitFlushHook() != null);
 
-        first.close();
-        assertTrue("the pool is still open", LbTestAccess.exitFlushHook() != null);
-        second.close();
-        assertTrue("the last close removes it", LbTestAccess.exitFlushHook() == null);
+            first.close();
+            assertTrue("the pool is still open", LbTestAccess.exitFlushHook() != null);
+            second.close();
+            assertTrue("the last close removes it", LbTestAccess.exitFlushHook() == null);
+        } finally {
+            first.close();
+            second.close();
+        }
     }
 
     /**
@@ -181,22 +188,27 @@ public class LoadBalanceConnectionLogFlushTest {
     public void closingTheLastConnectionWritesTheHeldBackTally() throws SQLException {
         LoadBalanceConnection first = open();
         LoadBalanceConnection second = open();
-        for (int i = 0; i < 3; i++) {
-            LbLogDedup.warn(
-                    LB,
-                    "conn#" + i,
-                    "FAILBACK|RO|replica|slave",
-                    "LB FAILBACK [RO]: replica -> slave");
+        try {
+            for (int i = 0; i < 3; i++) {
+                LbLogDedup.warn(
+                        LB,
+                        "conn#" + i,
+                        "FAILBACK|RO|replica|slave",
+                        "LB FAILBACK [RO]: replica -> slave");
+            }
+
+            first.close();
+            first.close();
+            assertEquals("the pool is still open: keep collapsing", 0, suppressed().size());
+
+            second.close();
+            List<String> tallies = suppressed();
+            assertEquals(1, tallies.size());
+            assertTrue(tallies.get(0), tallies.get(0).startsWith("LB SUPPRESSED: 2 further"));
+        } finally {
+            first.close();
+            second.close();
         }
-
-        first.close();
-        first.close();
-        assertEquals("the pool is still open: keep collapsing", 0, suppressed().size());
-
-        second.close();
-        List<String> tallies = suppressed();
-        assertEquals(1, tallies.size());
-        assertTrue(tallies.get(0), tallies.get(0).startsWith("LB SUPPRESSED: 2 further"));
     }
 
     /**
@@ -207,17 +219,24 @@ public class LoadBalanceConnectionLogFlushTest {
     public void aWindowThatIsOverIsReportedWhenAConnectionOpensOrCloses() throws Exception {
         LoadBalanceConnection first = open();
         LoadBalanceConnection second = open();
-        burst("FAILBACK|RO|replica|slave");
-        Thread.sleep(250L);
-        first.close();
-        assertEquals("written at a close", 1, suppressed().size());
+        LoadBalanceConnection third = null;
+        try {
+            burst("FAILBACK|RO|replica|slave");
+            Thread.sleep(250L);
+            first.close();
+            assertEquals("written at a close", 1, suppressed().size());
 
-        burst("FAILBACK|RO|slave|replica");
-        Thread.sleep(250L);
-        LoadBalanceConnection third = open();
-        assertEquals("written at an open", 2, suppressed().size());
-        second.close();
-        third.close();
+            burst("FAILBACK|RO|slave|replica");
+            Thread.sleep(250L);
+            third = open();
+            assertEquals("written at an open", 2, suppressed().size());
+        } finally {
+            first.close();
+            second.close();
+            if (third != null) {
+                third.close();
+            }
+        }
     }
 
     /** Three occurrences of {@code key} in a 100 ms window. */

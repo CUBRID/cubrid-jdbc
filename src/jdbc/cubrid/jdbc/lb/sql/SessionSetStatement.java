@@ -1214,36 +1214,26 @@ public final class SessionSetStatement {
         return false;
     }
 
-    /** Position just after the variable name that starts at {@code pos}, quoted or not. */
+    /**
+     * Position just after the variable name that starts at {@code pos}, quoted or not, as the
+     * engine reads an identifier (r9 m3).
+     */
     private static int variableEnd(final String sql, final int pos) {
         if (pos < sql.length() && KeywordSqlClassifier.isQuotedIdentifierStart(sql.charAt(pos))) {
             return SqlLexer.skipCommentOrQuoted(sql, pos);
         }
-        int end = pos;
-        while (end < sql.length()
-                && (Character.isLetterOrDigit(sql.charAt(end)) || sql.charAt(end) == '_')) {
-            end++;
-        }
-        return end;
+        return SqlLexer.wordEnd(sql, pos);
     }
 
-    /** Upper-cased ASCII word starting at {@code pos} after whitespace/comments, or "". */
+    /** Upper-cased identifier starting at {@code pos} after whitespace/comments, or "". */
     private static String wordAt(final String sql, final int pos) {
         final int start = SqlLexer.skipWhitespaceAndComments(sql, pos);
-        int end = start;
-        while (end < sql.length() && Character.isLetter(sql.charAt(end))) {
-            end++;
-        }
-        return sql.substring(start, end).toUpperCase(Locale.ROOT);
+        return sql.substring(start, SqlLexer.wordEnd(sql, start)).toUpperCase(Locale.ROOT);
     }
 
     /** Position just after the word {@link #wordAt} reads at {@code pos}. */
     private static int skipWord(final String sql, final int pos) {
-        int end = SqlLexer.skipWhitespaceAndComments(sql, pos);
-        while (end < sql.length() && Character.isLetter(sql.charAt(end))) {
-            end++;
-        }
-        return end;
+        return SqlLexer.wordEnd(sql, SqlLexer.skipWhitespaceAndComments(sql, pos));
     }
 
     private static Set<String> names(final String... names) {

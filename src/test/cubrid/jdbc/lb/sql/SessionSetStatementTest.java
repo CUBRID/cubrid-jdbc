@@ -289,6 +289,25 @@ public class SessionSetStatementTest {
     }
 
     /**
+     * r9 m3: a variable name is an identifier as the engine reads it: {@code #} and every non-ASCII
+     * character are identifier characters.
+     */
+    @Test
+    public void aVariableNameWithHashOrASymbolIsOneName() {
+        for (String sql :
+                new String[] {
+                    "SELECT /*+ TO_RO */ @a#b := 1 FROM db_root",
+                    "SELECT /*+ TO_RO */ @점수★ := 1 FROM db_root",
+                    "SELECT /*+ TO_RO */ @x① := 1 FROM db_root",
+                    "SELECT /*+ TO_RO */ 1 FROM db_root; SET @a#b = 1"
+                }) {
+            assertTrue(sql, SessionSetStatement.assignsUserVariable(sql));
+        }
+        assertEquals(only(SessionSetStatement.EXEC_STATS_PIN), pins("SET @collect_exec_stats = 1"));
+        assertEquals(Collections.<String>emptySet(), pins("SET @collect_exec_stats#2 = 1"));
+    }
+
+    /**
      * r9 C1: {@code no_backslash_escapes} is the server's, and the two readings of a backslash may
      * find different statements. What only one finds ran on one kind of server only: it is neither
      * replayed nor pinned (spec 15.3). Quotes doubled, as the default server reads them, hide a SET

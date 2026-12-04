@@ -307,6 +307,24 @@ public class HintParserTest {
         assertTrue(hs.isEmpty());
     }
 
+    /**
+     * r9 m3: a CTE name is one identifier as the engine reads it ({@code #} and every non-ASCII
+     * character are identifier characters), so a verb inside it is not the statement's.
+     */
+    @Test
+    public void aVerbInsideACteNameIsNotTheStatements() {
+        for (String name : new String[] {"c#update", "c#delete", "집계★insert", "c#select"}) {
+            HintSet hs =
+                    HintParser.parse(
+                            "WITH "
+                                    + name
+                                    + " AS (SELECT 1 AS a FROM db_root) SELECT /*+ TO_RW */ a FROM "
+                                    + name);
+            assertEquals(name, HintSet.TargetHint.TO_RW, hs.getTargetHint());
+        }
+        assertTrue(HintParser.parse("WITH#x AS (SELECT 1) SELECT /*+ TO_RW */ * FROM t").isEmpty());
+    }
+
     @Test
     public void assertWithSelectPrefersTopLevelHintOverCteHint() {
         HintSet hs =

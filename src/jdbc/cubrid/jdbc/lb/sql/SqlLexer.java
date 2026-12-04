@@ -301,7 +301,7 @@ final class SqlLexer {
     }
 
     /** End of the identifier the server reads at {@code pos} outside a routine body, or pos. */
-    private static int wordEnd(final String sql, final int pos) {
+    static int wordEnd(final String sql, final int pos) {
         return pos < sql.length() && KeywordSqlClassifier.isIdentifierStart(sql.charAt(pos))
                 ? KeywordSqlClassifier.scanIdentifierEnd(sql, pos)
                 : pos;

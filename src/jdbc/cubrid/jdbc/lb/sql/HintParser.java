@@ -241,12 +241,13 @@ public final class HintParser {
         return true;
     }
 
+    /** The engine's identifier characters, as the classifier reads them (r9 m3). */
     private static boolean isWordStart(char c) {
-        return Character.isLetter(c) || c == '_';
+        return KeywordSqlClassifier.isIdentifierStart(c);
     }
 
     private static boolean isWordChar(char c) {
-        return Character.isLetterOrDigit(c) || c == '_';
+        return KeywordSqlClassifier.isIdentifierPart(c);
     }
 
     private static int skipWord(String sql, int start) {

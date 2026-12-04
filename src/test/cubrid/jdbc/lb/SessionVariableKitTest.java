@@ -132,4 +132,20 @@ public class SessionVariableKitTest {
         assertEquals(1, kit.runs(kit.rw(1), drop));
         assertEquals(0, kit.runs(kit.ro(2), drop));
     }
+
+    /**
+     * r9 m3: {@code @a#b} is one variable as the engine reads it, so a TO_RO string assigning it
+     * runs on the write leg, where its reads go.
+     */
+    @Test
+    public void aVariableNameWithAHashIsAssignedOnTheWriteLeg() throws Exception {
+        final Statement st = kit.open("readWeight=slave:1").createStatement();
+        st.executeQuery("SELECT a FROM t").close();
+        final String assign = "SELECT /*+ TO_RO */ @a#b := 1 FROM db_root";
+
+        st.executeQuery(assign).close();
+
+        assertEquals(1, kit.runs(kit.rw(1), assign));
+        assertEquals(0, kit.runs(kit.ro(2), assign));
+    }
 }

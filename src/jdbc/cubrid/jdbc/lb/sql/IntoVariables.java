@@ -288,7 +288,8 @@ public final class IntoVariables {
 
     /**
      * Whether {@code sql} names one of {@code upperNames} as an identifier. Literals and comments
-     * do not count, nor does a name after {@code .}, which is a column of a table.
+     * do not count, nor does a name after {@code .}, which is a column of a table. A reference
+     * keeps the read on RW, so one either reading of a backslash finds counts (r9 m2).
      *
      * @param sql the statement text
      * @param upperNames upper-cased variable names
@@ -298,7 +299,19 @@ public final class IntoVariables {
         if (sql == null || upperNames.isEmpty()) {
             return false;
         }
+        if (isReferencedInReading(sql, upperNames)) {
+            return true;
+        }
+        if (sql.indexOf('\\') < 0) {
+            return false;
+        }
+        final String escaped = SqlLexer.withBackslashEscapes(sql);
+        return escaped != null
+                && !escaped.equals(sql)
+                && isReferencedInReading(escaped, upperNames);
+    }
 
+    private static boolean isReferencedInReading(final String sql, final Set<String> upperNames) {
         final int len = sql.length();
         boolean afterDot = false;
         int i = 0;

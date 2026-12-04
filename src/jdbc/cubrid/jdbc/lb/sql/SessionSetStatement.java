@@ -1114,7 +1114,8 @@ public final class SessionSetStatement {
     /**
      * Whether a statement of {@code sql} prepares a named statement or drops one ({@code PREPARE},
      * {@code DEALLOCATE PREPARE}, {@code DROP PREPARE}), or drops a variable ({@code DEALLOCATE
-     * VARIABLE}, {@code DROP VARIABLE}). Each lives in the session of the leg that ran it.
+     * VARIABLE}, {@code DROP VARIABLE}). Each lives in the session of the leg that ran it. One
+     * either reading of a backslash finds counts (r9 m2).
      *
      * @param sql the statement string
      * @return whether it does
@@ -1123,6 +1124,23 @@ public final class SessionSetStatement {
         if (sql == null) {
             return false;
         }
+        final String escaped = otherReading(sql);
+        return preparesOrDropsIn(sql) || escaped != null && preparesOrDropsIn(escaped);
+    }
+
+    /**
+     * {@code sql} as the other setting of no_backslash_escapes reads it, or {@code null} when that
+     * reading is the same or leaves a string open.
+     */
+    private static String otherReading(final String sql) {
+        if (sql.indexOf('\\') < 0) {
+            return null;
+        }
+        final String escaped = SqlLexer.withBackslashEscapes(sql);
+        return escaped == null || escaped.equals(sql) ? null : escaped;
+    }
+
+    private static boolean preparesOrDropsIn(final String sql) {
         int start = 0;
         while (start <= sql.length()) {
             final String first = wordAt(sql, start);
@@ -1141,7 +1159,7 @@ public final class SessionSetStatement {
     /**
      * Whether {@code sql} assigns a user variable: {@code SET @v = ..}, or {@code @v := ..} in any
      * statement. The variable then exists only in the session of the leg that ran the string, and
-     * reads of it go to RW.
+     * reads of it go to RW. One either reading of a backslash finds counts (r9 m2).
      *
      * @param sql the statement string
      * @return whether it assigns one
@@ -1150,6 +1168,12 @@ public final class SessionSetStatement {
         if (sql == null || sql.indexOf('@') < 0) {
             return false;
         }
+        final String escaped = otherReading(sql);
+        return assignsUserVariableReading(sql)
+                || escaped != null && assignsUserVariableReading(escaped);
+    }
+
+    private static boolean assignsUserVariableReading(final String sql) {
         int start = 0;
         while (start <= sql.length()) {
             final int end = SqlLexer.statementEnd(sql, start);

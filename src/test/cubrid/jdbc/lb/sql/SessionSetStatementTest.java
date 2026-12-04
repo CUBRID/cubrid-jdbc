@@ -272,6 +272,23 @@ public class SessionSetStatementTest {
     }
 
     /**
+     * r9 m2: a TO_RO string that changes the session runs on RW, so a change either reading of a
+     * backslash finds counts.
+     */
+    @Test
+    public void aChangeEitherReadingOfABackslashFindsCounts() {
+        assertTrue(
+                SessionSetStatement.assignsUserVariable(
+                        "SELECT /*+ TO_RO */ 'It\\'s', @a := 1 FROM db_root"));
+        assertTrue(
+                SessionSetStatement.preparesOrDropsAStatement(
+                        "SELECT 'a\\'', 'b'; DROP VARIABLE v; -- '"));
+        assertFalse(SessionSetStatement.assignsUserVariable("SELECT '@a := 1\\b' FROM t"));
+        assertFalse(
+                SessionSetStatement.preparesOrDropsAStatement("SELECT 'x; DROP VARIABLE v\\b'"));
+    }
+
+    /**
      * r9 C1: {@code no_backslash_escapes} is the server's, and the two readings of a backslash may
      * find different statements. What only one finds ran on one kind of server only: it is neither
      * replayed nor pinned (spec 15.3). Quotes doubled, as the default server reads them, hide a SET

@@ -163,6 +163,21 @@ public class IntoVariablesTest {
                 IntoVariables.isReferencedIn("select 1 from t", Collections.<String>emptySet()));
     }
 
+    /**
+     * r9 m2: a reference keeps the read on RW, so one either reading of a backslash finds counts,
+     * as {@code assignedBy} reads it: no_backslash_escapes is the server's.
+     */
+    @Test
+    public void aReferenceEitherReadingOfABackslashFindsCounts() {
+        Set<String> vars = names("V");
+        assertTrue(IntoVariables.isReferencedIn("SELECT 'It\\'s', v FROM db_root", vars));
+        assertTrue(
+                IntoVariables.isReferencedIn(
+                        "SELECT a FROM t WHERE name = 'z\\'' OR v = 1 -- '", vars));
+        assertTrue(IntoVariables.isReferencedIn("SELECT 'C:\\', v FROM db_root", vars));
+        assertFalse(IntoVariables.isReferencedIn("SELECT 'v\\b' FROM t", vars));
+    }
+
     /** r5 m18: a routine's body is compiled, not run, so its INTO creates no variable. */
     @Test
     public void aRoutineDefinitionAssignsNothing() {

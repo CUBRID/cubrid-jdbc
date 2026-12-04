@@ -201,6 +201,28 @@ public class SessionReplayTest {
                                 "SELECT a FROM t")));
     }
 
+    /**
+     * r9 m2: a read naming an INTO variable either reading of a backslash finds runs on RW, where
+     * the variable is, and so does a TO_RO string that assigns one (spec 15.2.4).
+     */
+    @Test
+    public void aReferenceOnlyOneReadingOfABackslashFindsRunsOnRw() throws Exception {
+        final LoadBalanceConnection conn = kit.open("readWeight=slave:1");
+        final Statement st = conn.createStatement();
+        st.executeQuery("SELECT a FROM t").close();
+        final String ro = conn.getCurrentRoEndpoint().getId();
+        st.execute("SELECT 1 INTO v FROM db_root");
+
+        final String reference = "SELECT 'It\\'s', v FROM db_root";
+        final String assignment = "SELECT /*+ TO_RO */ 'It\\'s', @a := 1 FROM db_root";
+        st.executeQuery(reference).close();
+        st.executeQuery(assignment).close();
+        assertEquals(1, kit.runs(kit.rw(1), reference));
+        assertEquals(0, kit.runs(ro, reference));
+        assertEquals(1, kit.runs(kit.rw(1), assignment));
+        assertEquals(0, kit.runs(ro, assignment));
+    }
+
     private static void run(final Statement st, final List<String> sqls, final List<String> sent)
             throws SQLException {
         for (String sql : sqls) {

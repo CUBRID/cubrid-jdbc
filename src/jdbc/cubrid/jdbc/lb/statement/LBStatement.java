@@ -101,6 +101,8 @@ public class LBStatement extends CUBRIDStatement {
     // call returns) so a concurrent cancel() targets the in-flight physical statement.
     private volatile Statement currentExecStmt;
     private ResultSet lastRs;
+    // What closing lastRs before a run failed with, for the run on the statement that made it.
+    private SQLException previousCloseFailure;
     // The leg statements whose update count and generated keys are this statement's: core changes
     // them only when an execution succeeds, so a later failure, or a run on another leg, keeps
     // them.
@@ -923,6 +925,7 @@ public class LBStatement extends CUBRIDStatement {
     /** The leg statement an execution of {@code sql} runs on, with this statement's settings. */
     private Statement createPhyStmt(final String sql, final RouteTarget target)
             throws SQLException {
+        closePreviousResult();
         Statement result = legStmt(sql, target);
         applyStmtProps(result);
         // A prepared statement's plan reads the leg it ran on (r9 m9).
@@ -1179,15 +1182,35 @@ public class LBStatement extends CUBRIDStatement {
     }
 
     /**
-     * An execution starts on {@code next}. Core completes the previous one first, closing its
-     * result set even when this one then fails.
+     * Core's execution first completes the previous one, closing its result set even when this one
+     * then fails. Done here before the routing, whose failback waits on an open result (r9 m11).
+     */
+    void closePreviousResult() {
+        previousCloseFailure = null;
+        if (lastRs == null) {
+            return;
+        }
+        try {
+            lastRs.close();
+        } catch (SQLException e) {
+            previousCloseFailure = e;
+        }
+        lastRs = null;
+    }
+
+    /**
+     * An execution starts on {@code next}, after {@link #closePreviousResult()}. Core's run fails
+     * on its failure when {@code next} made that result; a result of another leg is gone with it.
      *
      * @param next the physical statement about to run
      * @param onWriteConnection whether it is on the write leg's connection, as core's is
      */
-    void beginExecution(final Statement next, final boolean onWriteConnection) {
-        closeResultOfAnotherStatement(next);
-        lastRs = null;
+    void beginExecution(final Statement next, final boolean onWriteConnection) throws SQLException {
+        final SQLException closeFailure = previousCloseFailure;
+        previousCloseFailure = null;
+        if (closeFailure != null && lastExecStmt == next) {
+            throw closeFailure;
+        }
         lastExecStmt = next;
         lastExecOnWriteConnection = onWriteConnection;
         // Published before the physical call runs so cancel() can reach it.
@@ -1196,22 +1219,6 @@ public class LBStatement extends CUBRIDStatement {
 
     protected Statement getLastExecStmt() {
         return lastExecStmt;
-    }
-
-    /**
-     * Core's own close on re-execute reaches the previous result set only when {@code next} is the
-     * statement that produced it, on the same leg.
-     */
-    private void closeResultOfAnotherStatement(final Statement next) {
-        if (lastRs == null || lastExecStmt == next) {
-            return;
-        }
-        try {
-            lastRs.close();
-        } catch (SQLException ignored) {
-            // the leg it came from is gone; nothing is left to close
-        }
-        lastRs = null;
     }
 
     /**

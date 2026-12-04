@@ -37,6 +37,11 @@ import static org.junit.Assert.fail;
 
 import cubrid.jdbc.driver.CUBRIDJDBCErrorCode;
 import cubrid.jdbc.driver.KitServer;
+import cubrid.jdbc.lb.statement.LBStatement;
+import java.lang.reflect.Field;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.sql.CallableStatement;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -757,6 +762,130 @@ public class LbKitTest {
         call.close();
         conn.commit();
         assertEquals(kit.rw(1), conn.getCurrentRwEndpoint().getId());
+    }
+
+    /**
+     * r9 m11: a statement run again with its last result open, read to its end as core's stays,
+     * fails the read leg back once the slave is back. Its run closes that result first, as core's
+     * does, so it is no cursor the application holds.
+     */
+    @Test
+    public void aStatementRunAgainWithItsResultOpenFailsTheReadLegBack() throws Exception {
+        assertTheReadLegFailsBackWithTheResultOpen(false);
+    }
+
+    @Test
+    public void aPreparedStatementRunAgainWithItsResultOpenFailsTheReadLegBack() throws Exception {
+        assertTheReadLegFailsBackWithTheResultOpen(true);
+    }
+
+    private void assertTheReadLegFailsBackWithTheResultOpen(final boolean prepared)
+            throws Exception {
+        final Connection conn =
+                kit.open("readWeight=slave:1", "readFailbackProbeIntervalMs", Integer.valueOf(0));
+        final Statement st = conn.createStatement();
+        final PreparedStatement ps = conn.prepareStatement("SELECT a FROM t");
+        rows(prepared ? ps.executeQuery() : st.executeQuery("SELECT a FROM t"));
+        kit.server.fault(kit.ro(2), KitServer.Fault.REFUSE);
+        ResultSet rs = prepared ? ps.executeQuery() : st.executeQuery("SELECT a FROM t");
+        while (rs.next()) {}
+        assertTrue("the read moved", !kit.ro(2).equals(lastEndpoint(kit, "SELECT a")));
+        kit.brokerBack(kit.ro(2));
+
+        for (int i = 0; i < 3; i++) {
+            final ResultSet previous = rs;
+            rs = prepared ? ps.executeQuery() : st.executeQuery("SELECT a FROM t");
+            while (rs.next()) {}
+            assertTrue("the run closed the previous result", previous.isClosed());
+        }
+
+        assertEquals("the read leg is back", kit.ro(2), lastEndpoint(kit, "SELECT a"));
+    }
+
+    /** r9 m11: the same on the write leg, for a read a hint sends there. */
+    @Test
+    public void aStatementRunAgainWithItsResultOpenFailsTheWriteLegBack() throws Exception {
+        final LoadBalanceConnection conn = onTheAlternativeWriteBroker();
+        final Statement st = conn.createStatement();
+        ResultSet rs = st.executeQuery("SELECT /*+ TO_RW */ a FROM t");
+        while (rs.next()) {}
+        kit.brokerBack(kit.rw(1));
+
+        for (int i = 0; i < 3; i++) {
+            rs = st.executeQuery("SELECT /*+ TO_RW */ a FROM t");
+            while (rs.next()) {}
+        }
+
+        assertEquals(kit.rw(1), conn.getCurrentRwEndpoint().getId());
+    }
+
+    /** r9 m11: another statement's open result still holds the failback until it closes. */
+    @Test
+    public void anotherStatementsOpenResultHoldsTheReadLegFailback() throws Exception {
+        final Connection conn =
+                kit.open("readWeight=slave:1", "readFailbackProbeIntervalMs", Integer.valueOf(0));
+        final Statement st = conn.createStatement();
+        rows(st.executeQuery("SELECT a FROM t"));
+        kit.server.fault(kit.ro(2), KitServer.Fault.REFUSE);
+        rows(st.executeQuery("SELECT a FROM t"));
+        final ResultSet held = conn.createStatement().executeQuery("SELECT b FROM t");
+        assertTrue(held.next());
+        kit.brokerBack(kit.ro(2));
+
+        rows(st.executeQuery("SELECT a FROM t"));
+
+        assertTrue("failback waits", !kit.ro(2).equals(lastEndpoint(kit, "SELECT a")));
+        assertTrue("the other result stays open", !held.isClosed());
+        assertTrue(held.next());
+        held.close();
+        rows(st.executeQuery("SELECT a FROM t"));
+        assertEquals(kit.ro(2), lastEndpoint(kit, "SELECT a"));
+    }
+
+    /**
+     * r9 m11: core's run fails when closing its previous result fails: the autocommit commit of a
+     * server cursor's transaction, on a lost socket (sandbox 2026-12-04). So does a run on the
+     * statement that made the result. A result of another leg is gone with that leg.
+     */
+    @Test
+    public void aRunFailsWhenClosingItsOwnPreviousResultFails() throws Exception {
+        final Connection conn = kit.open("readWeight=slave:1");
+        final Statement st = conn.createStatement();
+        final SQLException failure = new SQLException("closing failed", null, -9999);
+        st.executeQuery("SELECT /*+ TO_RW */ a FROM t");
+        closeFails(st, failure);
+        try {
+            st.executeQuery("SELECT /*+ TO_RW */ a FROM t");
+            fail("the run reports what closing the previous result failed with");
+        } catch (SQLException e) {
+            assertTrue(e.toString(), e == failure);
+        }
+        assertEquals(3, rows(st.executeQuery("SELECT /*+ TO_RW */ a FROM t")).size());
+
+        st.executeQuery("SELECT a FROM t");
+        closeFails(st, failure);
+        assertEquals(1, st.executeUpdate("UPDATE t SET a = 1"));
+    }
+
+    private static void closeFails(final Statement st, final SQLException failure)
+            throws Exception {
+        final Field lastRs = LBStatement.class.getDeclaredField("lastRs");
+        lastRs.setAccessible(true);
+        lastRs.set(
+                st,
+                Proxy.newProxyInstance(
+                        LbKitTest.class.getClassLoader(),
+                        new Class<?>[] {ResultSet.class},
+                        new InvocationHandler() {
+                            public Object invoke(
+                                    final Object proxy, final Method m, final Object[] args)
+                                    throws SQLException {
+                                if ("close".equals(m.getName())) {
+                                    throw failure;
+                                }
+                                return "isClosed".equals(m.getName()) ? Boolean.FALSE : null;
+                            }
+                        }));
     }
 
     /**

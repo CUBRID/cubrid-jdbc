@@ -1214,6 +1214,7 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
     }
 
     private PreparedStatement physicalPsForTarget(final RouteTarget target) throws SQLException {
+        statementDelegate.closePreviousResult();
         // Use the target the caller resolved before executeWithFailover rather than re-resolving:
         // the session routing state may have changed in between, and a second resolveRouteTarget()
         // could pick a different target than the failover recovery context was built from, marking

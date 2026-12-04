@@ -54,7 +54,6 @@ import java.net.SocketTimeoutException;
 import java.sql.SQLException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
-import java.util.List;
 import java.util.Vector;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -111,23 +110,11 @@ public abstract class UConnection {
     public static final int PROTOCOL_V11 = 11;
     public static final int PROTOCOL_V12 = 12;
     /* CAS-issued session id required (not just optionally checked) for QC/X1 query cancel,
-     * see KVE-2026-1827 and engine ticket CBRD-27389. Mirrors src/broker/cas_protocol.h's
+     * see KVE-2026-1827 and engine ticket CBRD-27389, and the byte-stream transport, uploads and
+     * downloads (UFunctionCode.STREAM_*). Mirrors src/broker/cas_protocol.h's
      * PROTOCOL_V13 (engine) and src/cci/broker_cas_protocol.h's PROTOCOL_V13 (CCI).
-     * Also the byte-stream transport (STREAM_*) with CAS_INFO_FLAG_MASK_STREAM_OPEN, and a BLOB/CLOB
-     * column led by INTERNAL_LOB_WIRE_REF / _INLINE */
+     * Also a BLOB/CLOB column led by INTERNAL_LOB_WIRE_REF / _INLINE */
     public static final int PROTOCOL_V13 = 13;
-
-    /* The core bounds one download read by this, whatever was asked. */
-    public static final int STREAM_READ_MAX_CHUNK = 1024 * 1024;
-
-    /* The CAS takes at most this many tokens in one STREAM_UPLOAD_RELEASE. */
-    private static final int STREAM_UPLOAD_RELEASE_MAX = 1024;
-
-    /* The flags byte of INIT and the download requests, and the flags download replies carry. */
-    public static final byte STREAM_FLAG_RELEASE_AT_EOF = 0x01;
-    public static final byte STREAM_FLAG_AUTO_COMMIT = 0x02;
-    public static final int STREAM_FLAG_EOF = 0x01;
-    public static final int STREAM_FLAG_RELEASED = 0x02;
 
     /* Leading byte of every BLOB/CLOB column sent to a PROTOCOL_V13 driver: it says whether the payload is a
      * reference to stored content or the content itself.  The column type alone cannot distinguish them,
@@ -194,6 +181,8 @@ public abstract class UConnection {
     protected static final byte CAS_INFO_FLAG_MASK_FORCE_OUT_TRAN = 0x02;
     protected static final byte CAS_INFO_FLAG_MASK_NEW_SESSION_ID = 0x04;
     protected static final byte CAS_INFO_FLAG_MASK_STREAM_OPEN = 0x08;
+    /* 0 in every reply from the stream protocol (CUBRID/cubrid#8019) on; a CAS before it sends 1 */
+    private static final int CAS_INFO_FLAG_MASK_RESERVED = 0xF0;
 
     /* broker info */
     protected static final int BROKER_INFO_SIZE = 8;
@@ -209,6 +198,11 @@ public abstract class UConnection {
     public static final String ZERO_DATETIME_BEHAVIOR_CONVERT_TO_NULL = "convertToNull";
     public static final String ZERO_DATETIME_BEHAVIOR_EXCEPTION = "exception";
     public static final String ZERO_DATETIME_BEHAVIOR_ROUND = "round";
+    /*
+     * show a zero date as it is ("0000-00-00 ..."): getObject and getString give it as a String;
+     * getDate, getTime, getTimestamp and the java.time getters refuse it (ER_ILLEGAL_TIMESTAMP)
+     */
+    public static final String ZERO_DATETIME_BEHAVIOR_CONVERT_TO_STRING = "convertToString";
 
     public static final String RESULT_WITH_CUBRID_TYPES_YES = "yes";
     public static final String RESULT_WITH_CUBRID_TYPES_NO = "no";
@@ -260,6 +254,8 @@ public abstract class UConnection {
     protected UTimedDataInputStream input;
     protected DataOutputStream output;
     protected UOutputBuffer outBuffer;
+
+    private final UStream stream = new UStream(this);
 
     // jci 3.0
 
@@ -528,6 +524,11 @@ public abstract class UConnection {
     // UFunctionCode.GET_SCHEMA_INFO
     public synchronized UStatement getSchemaInfo(
             int type, String arg1, String arg2, byte flag, int shard_id) {
+        return getSchemaInfo(type, arg1, arg2, null, flag, shard_id);
+    }
+
+    public synchronized UStatement getSchemaInfo(
+            int type, String arg1, String arg2, String arg3, byte flag, int shard_id) {
         UStatement returnValue = null;
 
         errorHandler = new UError(this);
@@ -539,7 +540,9 @@ public abstract class UConnection {
             errorHandler.setErrorCode(UErrorCode.ER_SCHEMA_TYPE);
             return null;
         }
-        if (flag < 0 || flag > 3) {
+        boolean hasParameterPattern =
+                type == USchType.SCH_PROCEDURE_COLUMNS || type == USchType.SCH_FUNCTION_COLUMNS;
+        if (flag < 0 || flag > (hasParameterPattern ? 7 : 3)) {
             errorHandler.setErrorCode(UErrorCode.ER_ILLEGAL_FLAG);
             return null;
         }
@@ -557,6 +560,7 @@ public abstract class UConnection {
             outBuffer.addByte(flag);
 
             outBuffer.addInt(shard_id);
+            if (arg3 != null) outBuffer.addStringWithNull(arg3);
 
             UInputBuffer inBuffer;
             inBuffer = send_recv_msg();
@@ -1173,360 +1177,8 @@ public abstract class UConnection {
         return -1;
     }
 
-    // UFunctionCode.STREAM_INIT
-    public synchronized int streamInit(int streamKind, byte[] config) {
-        errorHandler = new UError(this);
-        if (isClosed == true) {
-            errorHandler.setErrorCode(UErrorCode.ER_IS_CLOSED);
-            return -1;
-        }
-        try {
-            setBeginTime();
-            checkReconnect();
-            if (errorHandler.getErrorCode() != UErrorCode.ER_NO_ERROR) return -1;
-            if (refuseStreamRequest()) return -1;
-
-            outBuffer.newRequest(output, UFunctionCode.STREAM_INIT);
-            outBuffer.addInt(streamKind);
-            outBuffer.addBytes(config);
-            /* kind, config, flags, data: opens only (no FINAL, no first chunk) */
-            outBuffer.addByte(getAutoCommit() ? STREAM_FLAG_AUTO_COMMIT : (byte) 0);
-            outBuffer.addBytes(new byte[0]);
-
-            UInputBuffer inBuffer = send_recv_msg();
-            int resCode = inBuffer.getResCode();
-            if (resCode < 0) errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN);
-            return resCode;
-        } catch (UJciException e) {
-            logException(e);
-            e.toUError(errorHandler);
-        } catch (IOException e) {
-            logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
-        } catch (Exception e) {
-            logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN);
-        }
-        return -1;
-    }
-
-    // UFunctionCode.STREAM_SEND_DATA
-    public synchronized int streamSendData(byte[] data, int start, int len) {
-        errorHandler = new UError(this);
-        if (isClosed == true) {
-            errorHandler.setErrorCode(UErrorCode.ER_IS_CLOSED);
-            return -1;
-        }
-        try {
-            setBeginTime();
-            checkReconnect();
-            if (errorHandler.getErrorCode() != UErrorCode.ER_NO_ERROR) return -1;
-            if (refuseStreamRequest()) return -1;
-
-            outBuffer.newRequest(output, UFunctionCode.STREAM_SEND_DATA);
-            outBuffer.addBytes(data, start, len);
-
-            UInputBuffer inBuffer;
-            inBuffer = send_recv_msg();
-
-            int res_code;
-            res_code = inBuffer.getResCode();
-            if (res_code < 0) {
-                errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN);
-            }
-            return res_code;
-        } catch (UJciException e) {
-            logException(e);
-            e.toUError(errorHandler);
-        } catch (IOException e) {
-            logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
-        } catch (Exception e) {
-            logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN);
-        }
-        return -1;
-    }
-
-    // UFunctionCode.STREAM_END
-    public synchronized long streamEndResult() {
-        errorHandler = new UError(this);
-        if (isClosed == true) {
-            errorHandler.setErrorCode(UErrorCode.ER_IS_CLOSED);
-            return -1;
-        }
-        try {
-            setBeginTime();
-            checkReconnect();
-            if (errorHandler.getErrorCode() != UErrorCode.ER_NO_ERROR) return -1;
-            if (refuseStreamRequest()) return -1;
-
-            outBuffer.newRequest(output, UFunctionCode.STREAM_END);
-            UInputBuffer inBuffer = send_recv_msg();
-            int resCode = inBuffer.getResCode();
-            if (resCode < 0) {
-                errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN);
-                return -1;
-            }
-            return inBuffer.readLong();
-        } catch (UJciException e) {
-            logException(e);
-            e.toUError(errorHandler);
-        } catch (IOException e) {
-            logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
-        } catch (Exception e) {
-            logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN);
-        }
-        return -1;
-    }
-
-    public synchronized int streamEnd() {
-        long result = streamEndResult();
-        return result > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) result;
-    }
-
-    /*
-     * Download: a handle the driver reads until eof and then releases.  The open may bring the first piece, and
-     * with STREAM_FLAG_RELEASE_AT_EOF the server releases the handle itself at eof.  In auto-commit the requests
-     * carry STREAM_FLAG_AUTO_COMMIT, so the release that unties the transaction commits it.
-     */
-
-    private byte streamReadFlags(byte flags) {
-        flags &= STREAM_FLAG_RELEASE_AT_EOF;
-        return getAutoCommit() ? (byte) (flags | STREAM_FLAG_AUTO_COMMIT) : flags;
-    }
-
-    /* reply[0] gets the bytes read into buf, reply[1] the reply flags; returns the handle (0 once released) or -1 */
-    // UFunctionCode.STREAM_READ_OPEN
-    public synchronized long streamReadOpen(
-            int streamKind, byte[] config, int firstMax, byte flags, byte[] buf, int[] reply) {
-        errorHandler = new UError(this);
-        if (isClosed == true) {
-            errorHandler.setErrorCode(UErrorCode.ER_IS_CLOSED);
-            return -1;
-        }
-        if (config == null || firstMax < 0 || firstMax > buf.length || reply.length < 2) {
-            errorHandler.setErrorCode(UErrorCode.ER_INVALID_ARGUMENT);
-            return -1;
-        }
-        try {
-            setBeginTime();
-            checkReconnect();
-            if (errorHandler.getErrorCode() != UErrorCode.ER_NO_ERROR) return -1;
-            if (refuseStreamRequest()) return -1;
-
-            outBuffer.newRequest(output, UFunctionCode.STREAM_READ_OPEN);
-            outBuffer.addInt(streamKind);
-            outBuffer.addBytes(config);
-            outBuffer.addInt(firstMax);
-            outBuffer.addByte(streamReadFlags(flags));
-
-            UInputBuffer inBuffer = send_recv_msg();
-            int resCode = inBuffer.getResCode();
-            if (resCode < 0) {
-                errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN);
-                return -1;
-            }
-            long handle = inBuffer.readLong();
-            int nread = inBuffer.readInt();
-            int replyFlags = inBuffer.readInt();
-            if (nread < 0 || nread > firstMax) {
-                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
-                return -1;
-            }
-            if (nread > 0) {
-                inBuffer.readBytes(buf, 0, nread);
-            }
-            reply[0] = nread;
-            reply[1] = replyFlags;
-            return handle;
-        } catch (UJciException e) {
-            logException(e);
-            e.toUError(errorHandler);
-        } catch (IOException e) {
-            logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
-        } catch (Exception e) {
-            logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN);
-        }
-        return -1;
-    }
-
-    /* replyFlags[0] gets the reply flags; returns the bytes read into buf at offset, or -1 */
-    // UFunctionCode.STREAM_READ
-    public synchronized int streamRead(
-            long handle, byte[] buf, int offset, int max, byte flags, int[] replyFlags) {
-        errorHandler = new UError(this);
-        if (isClosed == true) {
-            errorHandler.setErrorCode(UErrorCode.ER_IS_CLOSED);
-            return -1;
-        }
-        if (handle <= 0
-                || buf == null
-                || max <= 0
-                || max > STREAM_READ_MAX_CHUNK
-                || offset < 0
-                || offset + max > buf.length
-                || replyFlags.length < 1) {
-            errorHandler.setErrorCode(UErrorCode.ER_INVALID_ARGUMENT);
-            return -1;
-        }
-        try {
-            setBeginTime();
-            checkReconnect();
-            if (errorHandler.getErrorCode() != UErrorCode.ER_NO_ERROR) return -1;
-            if (refuseStreamRequest()) return -1;
-
-            outBuffer.newRequest(output, UFunctionCode.STREAM_READ);
-            outBuffer.addLong(handle);
-            outBuffer.addInt(max);
-            outBuffer.addByte(streamReadFlags(flags));
-
-            UInputBuffer inBuffer = send_recv_msg();
-            int resCode = inBuffer.getResCode();
-            if (resCode < 0) {
-                errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN);
-                return -1;
-            }
-
-            int nread = inBuffer.readInt();
-            int reply = inBuffer.readInt();
-            if (nread < 0 || nread > max) {
-                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
-                return -1;
-            }
-            if (nread > 0) {
-                inBuffer.readBytes(buf, offset, nread);
-            }
-            replyFlags[0] = reply;
-            return nread;
-        } catch (UJciException e) {
-            logException(e);
-            e.toUError(errorHandler);
-        } catch (IOException e) {
-            logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
-        } catch (Exception e) {
-            logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN);
-        }
-        return -1;
-    }
-
-    /* A handle the server no longer has -- released at eof, on a failed read or with its transaction -- is not an error. */
-    // UFunctionCode.STREAM_RELEASE
-    public synchronized int streamRelease(long handle) {
-        errorHandler = new UError(this);
-        if (isClosed == true) {
-            errorHandler.setErrorCode(UErrorCode.ER_IS_CLOSED);
-            return -1;
-        }
-        try {
-            setBeginTime();
-            checkReconnect();
-            if (errorHandler.getErrorCode() != UErrorCode.ER_NO_ERROR) return -1;
-            if (refuseStreamRequest()) return -1;
-
-            outBuffer.newRequest(output, UFunctionCode.STREAM_RELEASE);
-            outBuffer.addLong(handle);
-            // in auto-commit, the release that unties the transaction commits it
-            outBuffer.addByte(getAutoCommit() ? (byte) 1 : (byte) 0);
-
-            UInputBuffer inBuffer = send_recv_msg();
-            int resCode = inBuffer.getResCode();
-            if (resCode < 0) {
-                errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN);
-            }
-            return resCode;
-        } catch (UJciException e) {
-            logException(e);
-            e.toUError(errorHandler);
-        } catch (IOException e) {
-            logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
-        } catch (Exception e) {
-            logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN);
-        }
-        return -1;
-    }
-
-    /* Drops uploads a statement discarded before any execute sent them; the CAS keeps one an open
-     * statement binds. */
-    // UFunctionCode.STREAM_UPLOAD_RELEASE
-    public synchronized int streamUploadRelease(List<Long> tokens) {
-        errorHandler = new UError(this);
-        if (isClosed == true) {
-            errorHandler.setErrorCode(UErrorCode.ER_IS_CLOSED);
-            return -1;
-        }
-        try {
-            setBeginTime();
-            checkReconnect();
-            if (errorHandler.getErrorCode() != UErrorCode.ER_NO_ERROR) return -1;
-            if (refuseStreamRequest()) return -1;
-
-            int resCode = 0;
-            for (int from = 0;
-                    from < tokens.size() && resCode >= 0;
-                    from += STREAM_UPLOAD_RELEASE_MAX) {
-                int to = Math.min(tokens.size(), from + STREAM_UPLOAD_RELEASE_MAX);
-                outBuffer.newRequest(output, UFunctionCode.STREAM_UPLOAD_RELEASE);
-                for (long token : tokens.subList(from, to)) {
-                    outBuffer.addLong(token);
-                }
-                UInputBuffer inBuffer = send_recv_msg();
-                resCode = inBuffer.getResCode();
-            }
-            if (resCode < 0) errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN);
-            return resCode;
-        } catch (UJciException e) {
-            logException(e);
-            e.toUError(errorHandler);
-        } catch (IOException e) {
-            logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
-        } catch (Exception e) {
-            logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN);
-        }
-        return -1;
-    }
-
-    // UFunctionCode.STREAM_ABORT
-    public synchronized int streamAbort() {
-        errorHandler = new UError(this);
-        if (isClosed == true) {
-            errorHandler.setErrorCode(UErrorCode.ER_IS_CLOSED);
-            return -1;
-        }
-        try {
-            setBeginTime();
-            checkReconnect();
-            if (errorHandler.getErrorCode() != UErrorCode.ER_NO_ERROR) return -1;
-            if (refuseStreamRequest()) return -1;
-
-            outBuffer.newRequest(output, UFunctionCode.STREAM_ABORT);
-            UInputBuffer inBuffer = send_recv_msg();
-            int resCode = inBuffer.getResCode();
-            if (resCode < 0) errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN);
-            return resCode;
-        } catch (UJciException e) {
-            logException(e);
-            e.toUError(errorHandler);
-        } catch (IOException e) {
-            logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
-        } catch (Exception e) {
-            logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN);
-        }
-        return -1;
-    }
-
+    /* XA protocols */
+    // UFunctionCode.XA_END_TRAN
     public synchronized void xa_endTransaction(Xid xid, boolean type) {
         errorHandler = new UError(this);
 
@@ -1694,7 +1346,9 @@ public abstract class UConnection {
         outBuffer.addByte(flag);
         outBuffer.addByte(getAutoCommit() ? (byte) 1 : (byte) 0);
 
-        while (deferred_close_handle.isEmpty() != true) {
+        /* With a stream open the CAS refuses the whole PREPARE, closes included, so they wait for
+         * the first PREPARE after the stream. */
+        while (!isStreamOpen() && deferred_close_handle.isEmpty() != true) {
             Integer close_handle = (Integer) deferred_close_handle.remove(0);
             outBuffer.addInt(close_handle.intValue());
         }
@@ -1948,30 +1602,11 @@ public abstract class UConnection {
     }
 
     public boolean isErrorCommunication(int error) {
-        switch (error) {
-            case UErrorCode.ER_COMMUNICATION:
-            case UErrorCode.ER_ILLEGAL_DATA_SIZE:
-            case UErrorCode.CAS_ER_COMMUNICATION:
-                return true;
-            default:
-                return false;
-        }
+        return ReconnectPolicy.isErrorCommunication(error);
     }
 
     public boolean isErrorToReconnect(int error) {
-        if (isErrorCommunication(error)) {
-            return true;
-        }
-
-        switch (error) {
-            case -111: // ER_TM_SERVER_DOWN_UNILATERALLY_ABORTED
-            case -199: // ER_NET_SERVER_CRASHED
-            case -224: // ER_OBJ_NO_CONNECT
-            case -677: // ER_BO_CONNECT_FAILED
-                return true;
-            default:
-                return false;
-        }
+        return ReconnectPolicy.isErrorToReconnect(error);
     }
 
     public int getLockTimeout() {
@@ -2238,6 +1873,7 @@ public abstract class UConnection {
     }
 
     void clientSocketClose() {
+        forgetStreamOpen();
         try {
             needReconnection = true;
             if (client != null) {
@@ -2287,12 +1923,11 @@ public abstract class UConnection {
     UInputBuffer send_recv_msg(boolean recv_result, int timeout) throws UJciException, IOException {
         byte prev_casinfo[] = casInfo;
         UInputBuffer inputBuffer;
-        outBuffer.sendData();
         /* set cas info to UConnection member variable and return InputBuffer */
         if (timeout > 0) {
-            inputBuffer = receive(timeout * 1000 + READ_TIMEOUT);
+            inputBuffer = exchange(timeout * 1000 + READ_TIMEOUT);
         } else {
-            inputBuffer = receive(0);
+            inputBuffer = exchange(0);
         }
 
         if (UJCIUtil.isConsoleDebug()) {
@@ -2310,9 +1945,8 @@ public abstract class UConnection {
 
     UInputBuffer send_recv_msg(boolean recv_result) throws UJciException, IOException {
         byte prev_casinfo[] = casInfo;
-        outBuffer.sendData();
         /* set cas info to UConnection member variable and return InputBuffer */
-        UInputBuffer inputBuffer = receive(0);
+        UInputBuffer inputBuffer = exchange(0);
 
         if (UJCIUtil.isConsoleDebug()) {
             printCasInfo(prev_casinfo, casInfo);
@@ -2325,6 +1959,44 @@ public abstract class UConnection {
             createJciException(UErrorCode.ER_COMMUNICATION);
         }
         return send_recv_msg(true);
+    }
+
+    /*
+     * Sends the request and takes the reply. A request that gets no whole reply clears the
+     * STREAM_OPEN bit of the last one: the CAS that reported the stream may be gone, and the
+     * stream with it. A server error is a reply, and its CAS info is the current one.
+     */
+    private UInputBuffer exchange(int headerTimeout) throws UJciException, IOException {
+        try {
+            outBuffer.sendData();
+            return receive(headerTimeout);
+        } catch (IOException e) {
+            forgetStreamOpen();
+            throw e;
+        } catch (UJciException e) {
+            if (e.getJciError() != UErrorCode.ER_DBMS) {
+                forgetStreamOpen();
+            }
+            throw e;
+        }
+    }
+
+    /*
+     * Did the last reply come from a CAS without the stream protocol? Such a CAS leaves every bit
+     * above the three older masks at 1, and develop builds between CBRD-27389 and CUBRID/cubrid#8019
+     * report PROTOCOL_V13 all the same. From #8019 on the reserved bits are 0, so a CAS that one day
+     * defines one of them still reads as knowing the stream protocol.
+     */
+    boolean casPredatesStreams() {
+        return casInfo != null
+                && (casInfo[CAS_INFO_ADDITIONAL_FLAG] & CAS_INFO_FLAG_MASK_RESERVED)
+                        == CAS_INFO_FLAG_MASK_RESERVED;
+    }
+
+    private void forgetStreamOpen() {
+        if (casInfo != null) {
+            casInfo[CAS_INFO_ADDITIONAL_FLAG] &= ~CAS_INFO_FLAG_MASK_STREAM_OPEN;
+        }
     }
 
     private UInputBuffer receive(int headerTimeout) throws UJciException, IOException {
@@ -2393,28 +2065,24 @@ public abstract class UConnection {
         return true;
     }
 
-    /* The stream requests are never sent to a broker that does not know them. */
-    private boolean refuseStreamRequest() {
-        if (brokerSpeaksV13()) {
-            return false;
-        }
-        errorHandler.setDBError(
-                UErrorCode.CAS_ER_NOT_IMPLEMENTED,
-                UErrorCode.codeToCASMessage(UErrorCode.CAS_ER_NOT_IMPLEMENTED));
-        return true;
+    /* The byte-stream requests (UFunctionCode.STREAM_*) on this connection. */
+    public UStream getStream() {
+        return stream;
     }
 
     /*
-     * Is a stream session open on this connection? The server reports it in
-     * every reply, so the statement that opened one can be recognised as
-     * unfinished: the bytes are still to come and the auto-commit it owes
-     * belongs to the stream's END, which the CAS pays.
+     * Is a stream open on this connection? The server reports it in every
+     * reply. While it is, the statement that opened it is unfinished: the
+     * bytes are still to come, and in auto-commit the CAS, not the driver,
+     * commits at the stream's END.
      *
      * Older servers leave every bit above the three known masks at 1, so the
-     * answer is only meaningful from PROTOCOL_V13 on.
+     * answer is only meaningful from PROTOCOL_V13 on, and from a CAS that knows
+     * the stream protocol (casPredatesStreams ()). A request that got no reply
+     * clears the bit (exchange ()).
      */
     public boolean isStreamOpen() {
-        if (!brokerSpeaksV13() || casInfo == null) {
+        if (protocolVersion < PROTOCOL_V13 || casInfo == null || casPredatesStreams()) {
             return false;
         }
         return (casInfo[CAS_INFO_ADDITIONAL_FLAG] & CAS_INFO_FLAG_MASK_STREAM_OPEN) != 0;

@@ -32,6 +32,7 @@
 package cubrid.jdbc.driver;
 
 import cubrid.jdbc.jci.UConnection;
+import cubrid.jdbc.jci.UStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -117,7 +118,7 @@ public class CUBRIDInternalLobInputStream extends InputStream {
     /* Releases a handle the server has not released.  Safe to call more than once. */
     private void releaseHandle() {
         if (handle > 0) {
-            uconn.streamRelease(handle);
+            uconn.getStream().release(handle);
             handle = 0;
         }
     }
@@ -142,8 +143,8 @@ public class CUBRIDInternalLobInputStream extends InputStream {
         if (opened) {
             /* a failed read leaves the handle to close(): released already, unless the request never ran */
             got =
-                    uconn.streamRead(
-                            handle, chunk, 0, want, UConnection.STREAM_FLAG_RELEASE_AT_EOF, reply);
+                    uconn.getStream()
+                            .read(handle, chunk, 0, want, UStream.FLAG_RELEASE_AT_EOF, reply);
             if (got >= 0) {
                 flags = reply[0];
             } else if (uconn.getRecentError().getJdbcErrorCode() == ER_STREAM_NOT_OPEN) {
@@ -160,13 +161,14 @@ public class CUBRIDInternalLobInputStream extends InputStream {
                 chunk = new byte[CHUNK_SIZE];
             }
             long opening =
-                    uconn.streamReadOpen(
-                            STREAM_KIND_INTERNAL_LOB_READ,
-                            readConfig(),
-                            want,
-                            UConnection.STREAM_FLAG_RELEASE_AT_EOF,
-                            chunk,
-                            reply);
+                    uconn.getStream()
+                            .readOpen(
+                                    STREAM_KIND_INTERNAL_LOB_READ,
+                                    readConfig(),
+                                    want,
+                                    UStream.FLAG_RELEASE_AT_EOF,
+                                    chunk,
+                                    reply);
             if (opening < 0) {
                 throw serverFailure("cannot open the internal LOB stream");
             }
@@ -175,10 +177,10 @@ public class CUBRIDInternalLobInputStream extends InputStream {
             got = reply[0];
             flags = reply[1];
         }
-        if ((flags & UConnection.STREAM_FLAG_RELEASED) != 0) {
+        if ((flags & UStream.FLAG_RELEASED) != 0) {
             handle = 0;
         }
-        if ((flags & UConnection.STREAM_FLAG_EOF) != 0) {
+        if ((flags & UStream.FLAG_EOF) != 0) {
             eof = true;
         }
         if (got == 0) {

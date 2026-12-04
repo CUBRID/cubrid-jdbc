@@ -56,6 +56,7 @@ import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -63,7 +64,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.TimeZone;
 
-public class UStatement {
+public class UStatement implements AutoCloseable {
     public static final int CURSOR_SET = 0, CURSOR_CUR = 1, CURSOR_END = 2;
 
     public static final byte QUERY_INFO_PLAN = 0x01;
@@ -81,7 +82,9 @@ public class UStatement {
             EXEC_FLAG_QUERY_INFO = 0x04,
             EXEC_FLAG_ONLY_QUERY_PLAN = 0x08,
             EXEC_FLAG_HOLDABLE_RESULT = 0x20,
-            EXEC_FLAG_GET_GENERATED_KEYS = 0x40;
+            EXEC_FLAG_GET_GENERATED_KEYS = 0x40,
+            /* the driver sends the data the statement takes; the CAS gives up a stream opened without it */
+            EXEC_FLAG_STREAM = (byte) 0x80;
 
     private static final byte MASK_COLLECTION_FROM_TYPE = (byte) 0140;
     private static final byte MASK_TYPE_HAS_2_BYTES = (byte) 0200;
@@ -132,11 +135,7 @@ public class UStatement {
     private UInputBuffer tmp_inbuffer;
     private boolean isAutoCommit = false;
     private boolean isGeneratedKeys = false;
-
-    /*
-     * 3.0 private int resultset_index; private int resultset_index_flag;
-     * private UParameterInfo parameterInfo[]; private int pramNumber;
-     */
+    private boolean streamRequested = false;
 
     public int result_cache_lifetime;
     private boolean result_cacheable = false;
@@ -209,11 +208,6 @@ public class UStatement {
 
         if (commandTypeIs == CUBRIDCommandType.CUBRID_STMT_CALL_SP)
             columnNumber = parameterNumber + 1;
-
-        /*
-         * 3.0 resultset_index = 0; resultset_index_flag =
-         * java.sql.Statement.CLOSE_CURRENT_RESULT;
-         */
     }
 
     public void initToReuse() throws UJciException {
@@ -256,11 +250,6 @@ public class UStatement {
         realFetched = false;
         isUpdatable = false;
         isClosed = false;
-
-        /*
-         * 3.0 resultset_index = 0; resultset_index_flag =
-         * java.sql.Statement.CLOSE_CURRENT_RESULT;
-         */
     }
 
     UStatement(
@@ -290,11 +279,6 @@ public class UStatement {
         realFetched = false;
         isUpdatable = false;
         isClosed = false;
-
-        /*
-         * 3.0 resultset_index = 0; resultset_index_flag =
-         * java.sql.Statement.CLOSE_CURRENT_RESULT;
-         */
     }
 
     public UStatement(UConnection u_con, long id) throws UJciException, IOException {
@@ -452,6 +436,10 @@ public class UStatement {
         bindValue(index, UUType.U_TYPE_DATETIME, value);
     }
 
+    public void bind(int index, OffsetDateTime value) {
+        bindValue(index, UUType.U_TYPE_DATETIMETZ, value);
+    }
+
     public void bind(int index, Date value) {
         bindValue(index, UUType.U_TYPE_DATE, value);
     }
@@ -546,7 +534,7 @@ public class UStatement {
         InternalLobUpload v = internalLobUpload(blob, token, dataLength);
         bindValue(index, v.type, v.marker);
         if (errorHandler.getErrorCode() != UErrorCode.ER_NO_ERROR) {
-            relatedConnection.streamUploadRelease(Collections.singletonList(token));
+            relatedConnection.getStream().uploadRelease(Collections.singletonList(token));
             return;
         }
         synchronized (bindParameter) {
@@ -686,7 +674,7 @@ public class UStatement {
             }
         }
         if (!tokens.isEmpty()) {
-            relatedConnection.streamUploadRelease(tokens);
+            relatedConnection.getStream().uploadRelease(tokens);
         }
     }
 
@@ -707,7 +695,8 @@ public class UStatement {
                     && (relatedConnection.getAutoCommit() == false
                             || relatedConnection.brokerInfoStatementPooling() == true
                             || ((prepare_flag & UConnection.PREPARE_HOLDABLE) != 0))) {
-                if (getSqlType()) {
+                /* with a stream open the CAS refuses the close, so it waits for the next PREPARE */
+                if (getSqlType() && !relatedConnection.isStreamOpen()) {
                     synchronized (relatedConnection) {
                         outBuffer.newRequest(UFunctionCode.CLOSE_USTATEMENT);
                         outBuffer.addInt(serverHandler);
@@ -773,6 +762,10 @@ public class UStatement {
 
     public synchronized void closeCursor() {
         if (relatedConnection.isConnectedToCubrid() == false) {
+            return;
+        }
+        /* with a stream open the CAS refuses the close; the cursor goes when its statement runs again or closes */
+        if (relatedConnection.isStreamOpen()) {
             return;
         }
 
@@ -844,6 +837,9 @@ public class UStatement {
 
         if (isGeneratedKeys) {
             executeFlag |= EXEC_FLAG_GET_GENERATED_KEYS;
+        }
+        if (streamRequested) {
+            executeFlag |= EXEC_FLAG_STREAM;
         }
 
         this.isSensitive = isSensitive;
@@ -1468,7 +1464,7 @@ public class UStatement {
     }
 
     public synchronized LocalDate getLocalDate(int index) {
-        UDateTimeFields fields = dateTimeFieldsOf(index);
+        UDateTimeFields fields = dateTimeFieldsOf(index, UDateTimeFields.class);
         if (fields == null) return null;
 
         try {
@@ -1480,7 +1476,7 @@ public class UStatement {
     }
 
     public synchronized LocalTime getLocalTime(int index) {
-        UDateTimeFields fields = dateTimeFieldsOf(index);
+        UDateTimeFields fields = dateTimeFieldsOf(index, UDateTimeFields.class);
         if (fields == null) return null;
 
         try {
@@ -1492,7 +1488,7 @@ public class UStatement {
     }
 
     public synchronized LocalDateTime getLocalDateTime(int index) {
-        UDateTimeFields fields = dateTimeFieldsOf(index);
+        UDateTimeFields fields = dateTimeFieldsOf(index, UDateTimeFields.class);
         if (fields == null) return null;
 
         try {
@@ -1503,7 +1499,19 @@ public class UStatement {
         return null;
     }
 
-    private UDateTimeFields dateTimeFieldsOf(int index) {
+    public synchronized OffsetDateTime getOffsetDateTime(int index) {
+        UDateTimeTzFields fields = dateTimeFieldsOf(index, UDateTimeTzFields.class);
+        if (fields == null) return null;
+
+        try {
+            return fields.toOffsetDateTime();
+        } catch (UJciException e) {
+            e.toUError(errorHandler);
+        }
+        return null;
+    }
+
+    private <T extends UDateTimeValue> T dateTimeFieldsOf(int index, Class<T> type) {
         errorHandler = new UError(relatedConnection);
 
         if (isClosed == true) {
@@ -1529,8 +1537,8 @@ public class UStatement {
             return null;
         }
 
-        if (obj instanceof UDateTimeFields) {
-            return (UDateTimeFields) obj;
+        if (type.isInstance(obj)) {
+            return type.cast(obj);
         }
 
         errorHandler.setErrorCode(UErrorCode.ER_TYPE_CONVERSION);
@@ -1540,7 +1548,8 @@ public class UStatement {
     public synchronized Date getDate(int index) {
         errorHandler = new UError(relatedConnection);
 
-        Object obj = beforeGetXXX(index);
+        /* the value as the server sent it: a zero date kept by convertToString is refused by it */
+        Object obj = beforeGetRaw(index);
         if (obj == null) return null;
 
         try {
@@ -1759,7 +1768,8 @@ public class UStatement {
     public synchronized Time getTime(int index) {
         errorHandler = new UError(relatedConnection);
 
-        Object obj = beforeGetXXX(index);
+        /* the value as the server sent it: a zero date kept by convertToString is refused by it */
+        Object obj = beforeGetRaw(index);
         if (obj == null) return null;
 
         try {
@@ -1773,7 +1783,8 @@ public class UStatement {
     public synchronized Timestamp getTimestamp(int index) {
         errorHandler = new UError(relatedConnection);
 
-        Object obj = beforeGetXXX(index);
+        /* the value as the server sent it: a zero date kept by convertToString is refused by it */
+        Object obj = beforeGetRaw(index);
         if (obj == null) return null;
 
         try {
@@ -2121,23 +2132,67 @@ public class UStatement {
         return commandTypeIs;
     }
 
-    /*
-     * 3.0 synchronized public UParameterInfo[] getParameterInfo() {
-     * UInputBuffer inBuffer;
-     *
-     * errorHandler = new UError(); if (isClosed == true) {
-     * errorHandler.setErrorCode(UErrorCode.ER_IS_CLOSED); return null; } try {
-     * synchronized (relatedConnection) {
-     * outBuffer.newRequest(UFunctionCode.PARAMETER_INFO);
-     * outBuffer.addInt(serverHandler);
-     *
-     * inBuffer = relatedConnection.send_recv_msg(); }
-     *
-     * pramNumber = inBuffer.getResCode(); return readParameterInfo(); } catch
-     * (UJciException e) { e.toUError(errorHandler); } catch (IOException e) {
-     * errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION); } return null; }
-     * 3.0
-     */
+    private String[] getParameterNamesInternal() throws UJciException, IOException {
+        errorHandler.clear();
+        synchronized (relatedConnection) {
+            outBuffer.newRequest(UFunctionCode.PARAMETER_INFO);
+            outBuffer.addInt(serverHandler);
+            UInputBuffer inBuffer = relatedConnection.send_recv_msg();
+            return UParameterInfo.readNames(
+                    inBuffer, inBuffer.getResCode(), relatedConnection.getCharset());
+        }
+    }
+
+    public synchronized String[] getParameterNames() {
+        errorHandler = new UError(relatedConnection);
+        if (isClosed) {
+            if (relatedConnection.brokerInfoStatementPooling()) {
+                try {
+                    reset((byte) 0);
+                } catch (UJciException e) {
+                    e.toUError(errorHandler);
+                    return null;
+                }
+            } else {
+                errorHandler.setErrorCode(UErrorCode.ER_IS_CLOSED);
+                return null;
+            }
+        }
+
+        boolean isFirstRequestInTran = !relatedConnection.isActive();
+
+        try {
+            return getParameterNamesInternal();
+        } catch (UJciException e) {
+            relatedConnection.logException(e);
+            e.toUError(errorHandler);
+        } catch (IOException e) {
+            relatedConnection.logException(e);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+        }
+
+        if (relatedConnection.isErrorToReconnect(errorHandler.getJdbcErrorCode())) {
+            if (!relatedConnection.isActive() || isFirstRequestInTran) {
+                if (!relatedConnection.brokerInfoReconnectWhenServerDown()
+                        || relatedConnection.isErrorCommunication(
+                                errorHandler.getJdbcErrorCode())) {
+                    relatedConnection.clientSocketClose();
+                }
+
+                try {
+                    reset((byte) 0);
+                    return getParameterNamesInternal();
+                } catch (UJciException e) {
+                    relatedConnection.logException(e);
+                    e.toUError(errorHandler);
+                } catch (IOException e) {
+                    relatedConnection.logException(e);
+                    errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                }
+            }
+        }
+        return null;
+    }
 
     public synchronized String getQueryplan() {
         String plan = null;
@@ -2232,7 +2287,7 @@ public class UStatement {
                 bindParameter.unsentUploads[index] = 0;
             }
             if (discarded > 0) {
-                relatedConnection.streamUploadRelease(Collections.singletonList(discarded));
+                relatedConnection.getStream().uploadRelease(Collections.singletonList(discarded));
             }
         } catch (UJciException e) {
             e.toUError(localError);
@@ -2242,7 +2297,7 @@ public class UStatement {
 
     private Object beforeGetXXX(int index) {
         Object obj = beforeGetRaw(index);
-        return obj == null ? null : UDateTimeFields.sqlValueOf(obj);
+        return obj == null ? null : UDateTimeValue.sqlValueOf(obj);
     }
 
     private Object beforeGetRaw(int index) {
@@ -2474,12 +2529,12 @@ public class UStatement {
             case UUType.U_TYPE_TIME:
                 return inBuffer.readTime();
             case UUType.U_TYPE_TIMESTAMP:
-                return inBuffer.readTimestampFields(false);
+                return inBuffer.readTimestamp(false);
             case UUType.U_TYPE_TIMESTAMPTZ:
             case UUType.U_TYPE_TIMESTAMPLTZ:
                 return inBuffer.readTimestamptz(dataSize);
             case UUType.U_TYPE_DATETIME:
-                return inBuffer.readDatetimeFields(false);
+                return inBuffer.readDatetime(false);
             case UUType.U_TYPE_DATETIMETZ:
             case UUType.U_TYPE_DATETIMELTZ:
                 return inBuffer.readDatetimetz(dataSize);
@@ -2501,7 +2556,7 @@ public class UStatement {
                         else
                             aArray.setElement(
                                     i,
-                                    UDateTimeFields.sqlValueOf(
+                                    UDateTimeValue.sqlValueOf(
                                             readData(inBuffer, baseType, eleSize, charsetName)));
                     }
                     return aArray;
@@ -2664,17 +2719,6 @@ public class UStatement {
     }
 
     /*
-     * 3.0 private UParameterInfo[] readParameterInfo() throws UJciException {
-     * byte mode; byte type; short scale; int precision;
-     *
-     * UParameterInfo localParameterInfo[] = new UParameterInfo[pramNumber]; for
-     * (int i=0; i < pramNumber ; i++) { mode = inBuffer.readByte(); type =
-     * inBuffer.readByte(); scale = inBuffer.readShort(); precision =
-     * inBuffer.readInt(); localParameterInfo[i] = new UParameterInfo(mode,
-     * type, scale, precision); } return localParameterInfo; }
-     */
-
-    /*
      * public UStatementCacheData makeCacheData() { if (fetchedTupleNumber <
      * totalTupleNumber) return null;
      *
@@ -2700,6 +2744,11 @@ public class UStatement {
 
     public void setAutoGeneratedKeys(boolean isGeneratedKeys) {
         this.isGeneratedKeys = isGeneratedKeys;
+    }
+
+    /* The next execute asks for the stream its statement opens, as COPY ... FROM STDIN does. */
+    public void setStreamRequested(boolean streamRequested) {
+        this.streamRequested = streamRequested;
     }
 
     protected void finalize() {

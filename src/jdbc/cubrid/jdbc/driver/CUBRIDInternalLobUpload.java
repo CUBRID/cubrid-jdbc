@@ -306,7 +306,7 @@ class CUBRIDInternalLobUpload {
             }
             synchronized (conn) {
                 checkSession();
-                token = conn.streamEndResult();
+                token = conn.streamEnd();
             }
             done = true;
         } finally {
@@ -378,6 +378,8 @@ class CUBRIDInternalLobUpload {
                         .array();
         synchronized (conn) {
             conn.streamInit(STREAM_KIND, config);
+            /* a session opened from now on is another one */
+            conn.getUConnection().noteStreamSessionChange();
             session = conn.getStreamSessionCount();
         }
         if (chunk == null) {

@@ -36,6 +36,7 @@ import cubrid.jdbc.jci.UConnection;
 import cubrid.jdbc.jci.UError;
 import cubrid.jdbc.jci.UErrorCode;
 import cubrid.jdbc.jci.UPreparedStatementCache;
+import cubrid.jdbc.jci.USchType;
 import cubrid.jdbc.jci.UStatement;
 import java.io.Closeable;
 import java.io.IOException;
@@ -58,6 +59,7 @@ import java.sql.Savepoint;
 import java.sql.Statement;
 import java.sql.Struct;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.Executor;
@@ -87,6 +89,8 @@ public class CUBRIDConnection implements Connection {
 
     protected UError error;
     private boolean ending;
+    /* streamInit () opened the open stream with no transaction on the CAS */
+    boolean streamOpenedOutOfTransaction;
 
     protected ArrayList<Statement> statements;
     protected CUBRIDDatabaseMetaData mdata;
@@ -99,6 +103,7 @@ public class CUBRIDConnection implements Connection {
      * recently used first; each holds a server handle, so only a few are kept */
     private static final int SEQ_READERS = 4;
     private final ArrayList<Closeable> seqReaders = new ArrayList<Closeable>();
+    private SQLWarning warnings;
 
     /*
      * 3.0 ArrayList savepoints; int sv_count, sv_id; String sv_name; private
@@ -128,6 +133,36 @@ public class CUBRIDConnection implements Connection {
          * 3.0 savepoints = new ArrayList(); sv_count = 0; sv_name = "";
          * isFromPooledCon = false;
          */
+    }
+
+    /**
+     * For a logical connection that owns no single {@link UConnection}.
+     *
+     * <p>The public constructor binds this object to one physical socket and registers itself on
+     * it. A load-balancing connection holds a write leg and a read leg and rebinds them on
+     * failover, so there is no single socket to name — {@code u_con} stays null and every inherited
+     * method that would dereference it must be overridden by the subclass. That obligation is not
+     * optional: an inherited method reaching {@code synchronized (u_con)} throws
+     * NullPointerException from a stack trace that never mentions the subclass, and one reading
+     * {@code is_closed} silently sees the wrong state because the subclass tracks closing itself.
+     *
+     * @param r the logical URL to report
+     * @param s the user name to report
+     */
+    protected CUBRIDConnection(String r, String s) {
+        u_con = null;
+        url = r;
+        user = s;
+        is_closed = false;
+        auto_commit = true;
+        holdability = ResultSet.HOLD_CURSORS_OVER_COMMIT;
+        error = null;
+        mdata = null;
+        ending = false;
+        statements = new ArrayList<Statement>();
+        outRs = new ArrayList<CUBRIDOutResultSet>();
+        shard_mdata = null;
+        prepStmtCache = null;
     }
 
     /*
@@ -210,6 +245,7 @@ public class CUBRIDConnection implements Connection {
         completeStatementForCommit();
 
         try {
+            tellOwnerTransactionEnds(true);
             end(true);
         } finally {
             ending = false;
@@ -228,6 +264,7 @@ public class CUBRIDConnection implements Connection {
         completeAllStatements();
 
         try {
+            tellOwnerTransactionEnds(false);
             end(false);
         } finally {
             ending = false;
@@ -371,11 +408,12 @@ public class CUBRIDConnection implements Connection {
 
     public synchronized SQLWarning getWarnings() throws SQLException {
         checkIsOpen();
-        return null;
+        return warnings;
     }
 
     public synchronized void clearWarnings() throws SQLException {
         checkIsOpen();
+        warnings = null;
     }
 
     public synchronized Statement createStatement(int resultSetType, int resultSetConcurrency)
@@ -400,7 +438,8 @@ public class CUBRIDConnection implements Connection {
     }
 
     public Map<String, Class<?>> getTypeMap() throws SQLException {
-        throw CUBRIDException.notSupported();
+        checkIsOpen();
+        return new HashMap<String, Class<?>>();
     }
 
     public void setTypeMap(Map<String, Class<?>> map) throws SQLException {
@@ -411,11 +450,7 @@ public class CUBRIDConnection implements Connection {
     public synchronized Statement createStatement(int type, int concur, int holdable)
             throws SQLException {
         checkIsOpen();
-        if (holdable == ResultSet.HOLD_CURSORS_OVER_COMMIT) {
-            if (type == ResultSet.TYPE_SCROLL_SENSITIVE || concur == ResultSet.CONCUR_UPDATABLE) {
-                throw CUBRIDException.notSupported();
-            }
-        }
+        checkHoldableResultType(type, concur, holdable);
         Statement stmt = new CUBRIDStatement(this, type, concur, holdable);
         addStatement(stmt);
 
@@ -453,12 +488,18 @@ public class CUBRIDConnection implements Connection {
 
     public synchronized PreparedStatement prepareStatement(
             String sql, int type, int concur, int holdable) throws SQLException {
+        checkHoldableResultType(type, concur, holdable);
+        return prepare(sql, type, concur, holdable, Statement.NO_GENERATED_KEYS);
+    }
+
+    /** A holdable cursor can be neither sensitive nor updatable. */
+    protected static void checkHoldableResultType(int type, int concur, int holdable)
+            throws SQLException {
         if (holdable == ResultSet.HOLD_CURSORS_OVER_COMMIT) {
             if (type == ResultSet.TYPE_SCROLL_SENSITIVE || concur == ResultSet.CONCUR_UPDATABLE) {
                 throw CUBRIDException.notSupported();
             }
         }
-        return prepare(sql, type, concur, holdable, Statement.NO_GENERATED_KEYS);
     }
 
     public synchronized PreparedStatement prepareStatement(String sql, int[] indexes)
@@ -632,8 +673,8 @@ public class CUBRIDConnection implements Connection {
         checkIsOpen();
         /* A statement that opened a stream session is not finished when execute
          * returns -- the bytes still have to be sent -- so committing here would
-         * end the stream before the first chunk. The CAS holds this commit and
-         * pays it at the stream's END, with the mode the statement ran in. */
+         * end the stream before the first chunk. The CAS makes this commit itself
+         * at the stream's END, in the mode the statement ran in. */
         if (auto_commit && !u_con.isStreamOpen()) commit();
     }
 
@@ -644,7 +685,27 @@ public class CUBRIDConnection implements Connection {
         }
 
         checkIsOpen();
-        if (auto_commit) rollback();
+        /* With a stream open the CAS refused this statement and kept the stream, which a
+         * rollback would drop. A statement that got no reply has cleared the bit, so the
+         * rollback that closes a lost connection still runs. */
+        if (auto_commit && !u_con.isStreamOpen()) rollback();
+    }
+
+    /**
+     * Called on the connection that owns a leg's value objects ({@link
+     * UConnection#setCUBRIDConnection}) when that leg commits or rolls back, after it completed its
+     * own statements. A connection spread over several legs completes the others' the same way.
+     *
+     * @param leg the leg ending a transaction
+     * @param commit {@code true} for a commit, {@code false} for a rollback
+     */
+    protected void legTransactionEnding(final CUBRIDConnection leg, final boolean commit) {}
+
+    private void tellOwnerTransactionEnds(final boolean commit) {
+        final CUBRIDConnection owner = u_con == null ? null : u_con.getCUBRIDConnection();
+        if (owner != null && owner != this) {
+            owner.legTransactionEnding(this, commit);
+        }
     }
 
     synchronized void closeConnection() throws SQLException {
@@ -660,6 +721,7 @@ public class CUBRIDConnection implements Connection {
     }
 
     protected void clear() throws SQLException {
+        abortAbandonedStream();
         closeAllStatements();
         closeAllOutResultSet();
 
@@ -673,13 +735,62 @@ public class CUBRIDConnection implements Connection {
         }
     }
 
+    /*
+     * A stream the application left open holds its transaction, and a COPY its table lock, for
+     * whoever uses this UConnection next: a pool hands it on. The abort's result is not needed.
+     */
+    private void abortAbandonedStream() {
+        if (u_con == null) {
+            return;
+        }
+        synchronized (u_con) {
+            if (u_con.isStreamOpen()) {
+                u_con.getStream().abort();
+            }
+        }
+    }
+
+    /*
+     * In auto-commit the CAS ends the transaction itself at END (a commit) and at ABORT or a
+     * refusal (a rollback). The driver then has nothing to send, only the cleanup its own commit or
+     * rollback does, so a holdable result set is kept by END as by any other commit.
+     *
+     * A stream streamInit () opened out of a transaction ends no transaction of the statements: no
+     * statement runs while it is open, and the CAS ends only what the stream began, or takes the
+     * connection back to where it was before the upload.
+     */
+    private void endedByStream(boolean commit) throws SQLException {
+        if (ending || !auto_commit || u_con.isActive() || streamOpenedOutOfTransaction) {
+            return;
+        }
+        ending = true;
+        try {
+            if (commit) {
+                completeStatementForCommit();
+            } else {
+                completeAllStatements();
+            }
+            tellOwnerTransactionEnds(commit);
+        } finally {
+            ending = false;
+        }
+    }
+
+    /* A server's refusal can end the stream, and in auto-commit the CAS then rolls back. */
+    private SQLException streamFailed(UError error) throws SQLException {
+        if (error.getErrorCode() == UErrorCode.ER_DBMS) {
+            endedByStream(false);
+        }
+        return createCUBRIDException(error);
+    }
+
     private void checkIsOpen() throws SQLException {
         if (isClosedWithoutLock()) {
             throw createCUBRIDException(CUBRIDJDBCErrorCode.connection_closed, null);
         }
     }
 
-    boolean isClosedWithoutLock() {
+    protected boolean isClosedWithoutLock() {
         /* close() on another thread can set u_con to null. */
         UConnection u = u_con;
         return is_closed || u == null || u.isClosed();
@@ -692,6 +803,18 @@ public class CUBRIDConnection implements Connection {
 
     boolean isSavepointTopologySupported() {
         return !(u_con.isConnectedToProxy() || u_con.isConnectedToGateway());
+    }
+
+    boolean isSchemaSupported() throws SQLException {
+        synchronized (u_con) {
+            boolean support = u_con.supportSchema();
+            UError recentError = u_con.getRecentError();
+            if (recentError.getErrorCode() != UErrorCode.ER_NO_ERROR) {
+                throw createCUBRIDException(recentError);
+            }
+
+            return support;
+        }
     }
 
     private void checkSavepointSupported() throws SQLException {
@@ -1003,37 +1126,24 @@ public class CUBRIDConnection implements Connection {
     }
 
     /*
-     * Shared client->server byte-stream transport. Used after executing
-     * COPY <table> FROM STDIN: send the encoded payload with streamData(),
-     * then streamEnd() to finish; streamEnd() returns the number of rows loaded.
+     * Shared client->server byte-stream transport, for the driver's own callers: the COPY loader and
+     * the LOB code. A stream is opened either by a statement that asked for it
+     * (CUBRIDStatement.executeUpdateForStream ()) or by streamInit() for a kind the driver opens
+     * itself. Send the payload with streamData(), then streamEnd() to finish; streamEnd() returns
+     * the 64-bit value the kind defines (the rows loaded for COPY, an upload token for a LOB value).
+     * Until streamEnd() or streamAbort() the connection runs no statement, so a stream given up is
+     * aborted before the connection goes back to a pool.
      */
-    public synchronized int streamInit(int streamKind, byte[] config) throws SQLException {
-        checkIsOpen();
-        int result;
-        synchronized (u_con) {
-            result = u_con.streamInit(streamKind, config);
-            error = u_con.getRecentError();
-        }
-        if (error.getErrorCode() != UErrorCode.ER_NO_ERROR) throw createCUBRIDException(error);
-        u_con.noteStreamSessionChange();
-        return result;
-    }
-
-    /* an upload compares it to tell its session was dropped or replaced */
-    synchronized long getStreamSessionCount() {
-        return u_con.getStreamSessionCount();
-    }
-
-    public synchronized int streamData(byte[] data) throws SQLException {
-        return streamData(data, 0, data.length);
-    }
-
-    public synchronized int streamData(byte[] data, int start, int len) throws SQLException {
+    synchronized int streamInit(int streamKind, byte[] config) throws SQLException {
         checkIsOpen();
         int result;
 
         synchronized (u_con) {
-            result = u_con.streamSendData(data, start, len);
+            /* an open sent with a stream open is refused and leaves that stream as it was */
+            if (!u_con.isStreamOpen()) {
+                streamOpenedOutOfTransaction = !u_con.isActive();
+            }
+            result = u_con.getStream().init(streamKind, config);
             error = u_con.getRecentError();
         }
 
@@ -1041,37 +1151,87 @@ public class CUBRIDConnection implements Connection {
             case UErrorCode.ER_NO_ERROR:
                 break;
             default:
-                throw createCUBRIDException(error);
+                throw streamFailed(error);
         }
 
         return result;
     }
 
-    public synchronized long streamEndResult() throws SQLException {
-        checkIsOpen();
-        long result;
-        synchronized (u_con) {
-            result = u_con.streamEndResult();
-            error = u_con.getRecentError();
-        }
-        if (error.getErrorCode() != UErrorCode.ER_NO_ERROR) throw createCUBRIDException(error);
-        return result;
+    synchronized int streamData(byte[] data) throws SQLException {
+        /* a null chunk is refused below as an invalid argument */
+        return streamData(data, 0, data == null ? 0 : data.length);
     }
 
-    public synchronized int streamEnd() throws SQLException {
-        long result = streamEndResult();
-        return result > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) result;
-    }
-
-    public synchronized int streamAbort() throws SQLException {
+    synchronized int streamData(byte[] data, int start, int len) throws SQLException {
         checkIsOpen();
         int result;
+
         synchronized (u_con) {
-            result = u_con.streamAbort();
+            result = u_con.getStream().sendData(data, start, len);
             error = u_con.getRecentError();
         }
-        if (error.getErrorCode() != UErrorCode.ER_NO_ERROR) throw createCUBRIDException(error);
+
+        switch (error.getErrorCode()) {
+            case UErrorCode.ER_NO_ERROR:
+                break;
+            default:
+                throw streamFailed(error);
+        }
+
         return result;
+    }
+
+    synchronized long streamEnd() throws SQLException {
+        checkIsOpen();
+        long result;
+
+        synchronized (u_con) {
+            result = u_con.getStream().end();
+            error = u_con.getRecentError();
+        }
+
+        switch (error.getErrorCode()) {
+            case UErrorCode.ER_NO_ERROR:
+                break;
+            default:
+                throw streamFailed(error);
+        }
+
+        endedByStream(true);
+        return result;
+    }
+
+    /*
+     * Gives up the open stream without ending it. The server drops the
+     * session, and a COPY rolls back to the savepoint it took at open, so it
+     * leaves no row with auto-commit on or off; work done before it in the
+     * same transaction stays. In auto-commit, the CAS ends the transaction
+     * the opening statement left open with a rollback, not the commit it
+     * deferred.
+     */
+    synchronized int streamAbort() throws SQLException {
+        checkIsOpen();
+        int result;
+
+        synchronized (u_con) {
+            result = u_con.getStream().abort();
+            error = u_con.getRecentError();
+        }
+
+        switch (error.getErrorCode()) {
+            case UErrorCode.ER_NO_ERROR:
+                break;
+            default:
+                throw streamFailed(error);
+        }
+
+        endedByStream(false);
+        return result;
+    }
+
+    /* an upload compares it to tell its session was dropped or replaced */
+    synchronized long getStreamSessionCount() {
+        return u_con.getStreamSessionCount();
     }
 
     public synchronized int getShardId() {
@@ -1135,9 +1295,18 @@ public class CUBRIDConnection implements Connection {
         }
     }
 
+    /**
+     * Logging is best-effort: a logical connection owns no single {@link UConnection}, so {@code
+     * u_con} is null there. Without the guard this reports a NullPointerException instead of the
+     * SQLException it was asked to build — turning a diagnosable server error into a stack trace
+     * that names neither the error nor the caller. The two-argument overload below has always
+     * guarded; these did not.
+     */
     CUBRIDException createCUBRIDException(UError error) {
         CUBRIDException e = new CUBRIDException(error);
-        u_con.logException(e);
+        if (u_con != null) {
+            u_con.logException(e);
+        }
         return e;
     }
 
@@ -1151,7 +1320,9 @@ public class CUBRIDConnection implements Connection {
 
     CUBRIDException createCUBRIDException(int errCode, String msg, Throwable t) {
         CUBRIDException e = new CUBRIDException(errCode, msg, t);
-        u_con.logException(e);
+        if (u_con != null) {
+            u_con.logException(e);
+        }
         return e;
     }
 
@@ -1192,6 +1363,9 @@ public class CUBRIDConnection implements Connection {
         }
 
         if (isClosedWithoutLock()) return false;
+        /* An upload left open refuses every statement until END or ABORT. A pool that keeps the
+         * physical connection, and sends no rollback in auto-commit, evicts it on this answer. */
+        if (u_con.isStreamOpen()) return false;
 
         return u_con.isValid(timeout * 1000);
     }
@@ -1231,13 +1405,67 @@ public class CUBRIDConnection implements Connection {
     }
 
     /* JDK 1.7 */
-    public void setSchema(String schema) throws SQLException {
-        throw CUBRIDException.notSupported();
+    public synchronized void setSchema(String schema) throws SQLException {
+        checkIsOpen();
+        if (schema == null) {
+            return;
+        }
+
+        String current = getSchema();
+        if (current == null || schema.equalsIgnoreCase(current)) {
+            return;
+        }
+
+        SQLWarning warning =
+                new SQLWarning(
+                        String.format(
+                                "Cannot change the current schema to %s; it remains %s",
+                                schema, current));
+        if (warnings == null) {
+            warnings = warning;
+        } else {
+            warnings.setNextWarning(warning);
+        }
     }
 
     /* JDK 1.7 */
-    public String getSchema() throws SQLException {
-        throw CUBRIDException.notSupported();
+    public synchronized String getSchema() throws SQLException {
+        checkIsOpen();
+        if (!isSchemaSupported() || u_con.brokerProtocolVersion() < UConnection.PROTOCOL_V13) {
+            return null;
+        }
+
+        String schema = null;
+        synchronized (u_con) {
+            /* a result set still being read keeps the transaction it opened */
+            boolean ownTransaction = !u_con.isActive();
+            try (UStatement us =
+                    u_con.getSchemaInfo(USchType.SCH_CURRENT_SCHEMA, null, null, (byte) 0, 0)) {
+                error = u_con.getRecentError();
+                if (error.getErrorCode() != UErrorCode.ER_NO_ERROR) {
+                    throw createCUBRIDException(error);
+                }
+
+                us.moveCursor(0, UStatement.CURSOR_SET);
+                if (us.getRecentError().getErrorCode() == UErrorCode.ER_NO_ERROR) {
+                    us.fetch();
+                    int fetched = us.getRecentError().getErrorCode();
+                    if (fetched != UErrorCode.ER_NO_ERROR && fetched != UErrorCode.ER_WAS_NULL) {
+                        throw createCUBRIDException(new UError(us.getRecentError()));
+                    }
+                    schema = us.getString(0);
+                }
+            }
+
+            if (ownTransaction && u_con.getAutoCommit()) {
+                u_con.endTransaction(true);
+                error = u_con.getRecentError();
+                if (error.getErrorCode() != UErrorCode.ER_NO_ERROR) {
+                    throw createCUBRIDException(error);
+                }
+            }
+        }
+        return schema;
     }
 
     /* JDK 1.7 */

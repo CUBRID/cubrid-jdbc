@@ -53,11 +53,12 @@ import java.util.TimeZone;
  * them directly. The epoch is kept as well because the java.sql getters answer with it and have to
  * keep their old behaviour.
  */
-final class UDateTimeFields {
+final class UDateTimeFields implements UDateTimeValue {
     private static final int NANOS_PER_MILLI = 1000000;
     static final LocalDate TIME_BASE_DATE = LocalDate.of(1970, 1, 1);
     private static final LocalDateTime ROUNDED_DATETIME = LocalDateTime.of(1, 1, 1, 0, 0, 0);
     private static final LocalDateTime ROUNDED_TIMESTAMP = LocalDateTime.of(1970, 1, 1, 0, 0, 0);
+    private static final String ZERO_DATE_TEXT = "0000-00-00";
 
     private final byte type;
     private final long epoch;
@@ -68,6 +69,8 @@ final class UDateTimeFields {
     private final int minute;
     private final int second;
     private final int millisecond;
+    /* zeroDateTimeBehavior=convertToString: a zero date shows as it is, not as the rounded value */
+    private final boolean keepsZeroDate;
 
     private UDateTimeFields(
             byte type,
@@ -78,7 +81,8 @@ final class UDateTimeFields {
             int hour,
             int minute,
             int second,
-            int millisecond) {
+            int millisecond,
+            boolean keepsZeroDate) {
         this.type = type;
         this.epoch = epoch;
         this.year = year;
@@ -88,20 +92,76 @@ final class UDateTimeFields {
         this.minute = minute;
         this.second = second;
         this.millisecond = millisecond;
+        this.keepsZeroDate = keepsZeroDate;
     }
 
-    static UDateTimeFields ofDate(long epoch, int year, int month, int day) {
-        return new UDateTimeFields(UUType.U_TYPE_DATE, epoch, year, month, day, 0, 0, 0, 0);
+    static UDateTimeFields ofDate(long epoch, int year, int month, int day, boolean keepsZeroDate) {
+        return new UDateTimeFields(
+                UUType.U_TYPE_DATE, epoch, year, month, day, 0, 0, 0, 0, keepsZeroDate);
     }
 
     static UDateTimeFields ofTime(long epoch, int hour, int minute, int second) {
-        return new UDateTimeFields(UUType.U_TYPE_TIME, epoch, 0, 0, 0, hour, minute, second, 0);
+        return new UDateTimeFields(
+                UUType.U_TYPE_TIME, epoch, 0, 0, 0, hour, minute, second, 0, false);
+    }
+
+    static UDateTimeFields ofTimestamp(
+            long epoch,
+            int year,
+            int month,
+            int day,
+            int hour,
+            int minute,
+            int second,
+            boolean keepsZeroDate) {
+        return new UDateTimeFields(
+                UUType.U_TYPE_TIMESTAMP,
+                epoch,
+                year,
+                month,
+                day,
+                hour,
+                minute,
+                second,
+                0,
+                keepsZeroDate);
+    }
+
+    static UDateTimeFields ofDatetime(
+            long epoch,
+            int year,
+            int month,
+            int day,
+            int hour,
+            int minute,
+            int second,
+            int millisecond,
+            boolean keepsZeroDate) {
+        return new UDateTimeFields(
+                UUType.U_TYPE_DATETIME,
+                epoch,
+                year,
+                month,
+                day,
+                hour,
+                minute,
+                second,
+                millisecond,
+                keepsZeroDate);
+    }
+
+    /*
+     * The factories as they were before the zero date flag: a value that does not keep its zero
+     * date, as every value but one read on a convertToString connection. The JDBC tests of
+     * cubrid-testcases-private call them from this package, so they stay.
+     */
+    static UDateTimeFields ofDate(long epoch, int year, int month, int day) {
+        return ofDate(epoch, year, month, day, false);
     }
 
     static UDateTimeFields ofTimestamp(
             long epoch, int year, int month, int day, int hour, int minute, int second) {
-        return new UDateTimeFields(
-                UUType.U_TYPE_TIMESTAMP, epoch, year, month, day, hour, minute, second, 0);
+        return ofTimestamp(epoch, year, month, day, hour, minute, second, false);
     }
 
     static UDateTimeFields ofDatetime(
@@ -113,8 +173,7 @@ final class UDateTimeFields {
             int minute,
             int second,
             int millisecond) {
-        return new UDateTimeFields(
-                UUType.U_TYPE_DATETIME, epoch, year, month, day, hour, minute, second, millisecond);
+        return ofDatetime(epoch, year, month, day, hour, minute, second, millisecond, false);
     }
 
     static UDateTimeFields of(java.util.Date value, byte type, TimeZone zone) {
@@ -129,15 +188,27 @@ final class UDateTimeFields {
         int second = c.get(Calendar.SECOND);
         switch (type) {
             case UUType.U_TYPE_DATE:
-                return ofDate(epoch, year, month, day);
+                return ofDate(epoch, year, month, day, false);
             case UUType.U_TYPE_TIME:
                 return ofTime(epoch, hour, minute, second);
             case UUType.U_TYPE_TIMESTAMP:
-                return ofTimestamp(epoch, year, month, day, hour, minute, second);
+                return ofTimestamp(epoch, year, month, day, hour, minute, second, false);
             default:
                 return ofDatetime(
-                        epoch, year, month, day, hour, minute, second, c.get(Calendar.MILLISECOND));
+                        epoch,
+                        year,
+                        month,
+                        day,
+                        hour,
+                        minute,
+                        second,
+                        c.get(Calendar.MILLISECOND),
+                        false);
         }
+    }
+
+    UDateTimeTzFields atTimezone(String timezone) {
+        return new UDateTimeTzFields(this, timezone);
     }
 
     private boolean hasDate() {
@@ -152,12 +223,40 @@ final class UDateTimeFields {
         return hasDate() && year == 0 && month == 0 && day == 0;
     }
 
-    /* Answers the java.sql value when o carries wire fields, and o itself otherwise. */
-    static Object sqlValueOf(Object o) {
-        return o instanceof UDateTimeFields ? ((UDateTimeFields) o).toSqlValue() : o;
+    /*
+     * The zero date as text, in the form Timestamp.toString() and Date.toString() give a value:
+     * "0000-00-00" for a DATE, "0000-00-00 hh:mm:ss.f" for a TIMESTAMP or a DATETIME (a value with
+     * a time zone adds " " and the zone, UDateTimeTzFields). Null when this is no zero date kept by
+     * convertToString.
+     */
+    @Override
+    public String zeroDateText() {
+        if (!keepsZeroDate || !isZeroDate()) {
+            return null;
+        }
+        if (type == UUType.U_TYPE_DATE) {
+            return ZERO_DATE_TEXT;
+        }
+        String fraction = "0";
+        if (millisecond != 0) {
+            fraction = String.format(Locale.ROOT, "%03d", millisecond).replaceAll("0+$", "");
+        }
+        return String.format(
+                Locale.ROOT,
+                "%s %02d:%02d:%02d.%s",
+                ZERO_DATE_TEXT,
+                hour,
+                minute,
+                second,
+                fraction);
     }
 
-    private Object toSqlValue() {
+    @Override
+    public Object toSqlValue() {
+        String zero = zeroDateText();
+        if (zero != null) {
+            return zero;
+        }
         switch (type) {
             case UUType.U_TYPE_DATE:
                 return new Date(epoch);
@@ -170,9 +269,23 @@ final class UDateTimeFields {
         }
     }
 
-    Object toSqlValue(TimeZone zone) {
+    @Override
+    public Object toSqlValue(TimeZone zone) {
+        String zero = zeroDateText();
+        if (zero != null) {
+            return zero;
+        }
         return new UDateTimeFields(
-                        type, epochIn(zone), year, month, day, hour, minute, second, millisecond)
+                        type,
+                        epochIn(zone),
+                        year,
+                        month,
+                        day,
+                        hour,
+                        minute,
+                        second,
+                        millisecond,
+                        false)
                 .toSqlValue();
     }
 
@@ -246,10 +359,22 @@ final class UDateTimeFields {
         return type == UUType.U_TYPE_TIMESTAMP ? ROUNDED_TIMESTAMP : ROUNDED_DATETIME;
     }
 
+    /*
+     * A zero date kept by convertToString has no java.time value either: it is refused, as getDate,
+     * getTime and getTimestamp refuse it, instead of giving the rounded value of a stored date that
+     * the application asked not to round.
+     */
+    private void refuseKeptZeroDate() throws UJciException {
+        if (keepsZeroDate && isZeroDate()) {
+            throw new UJciException(UErrorCode.ER_ILLEGAL_TIMESTAMP);
+        }
+    }
+
     LocalDate toLocalDate() throws UJciException {
         if (!hasDate()) {
             throw new UJciException(UErrorCode.ER_TYPE_CONVERSION);
         }
+        refuseKeptZeroDate();
         return isZeroDate() ? roundedZeroDate().toLocalDate() : LocalDate.of(year, month, day);
     }
 
@@ -257,6 +382,7 @@ final class UDateTimeFields {
         if (!hasTime()) {
             throw new UJciException(UErrorCode.ER_TYPE_CONVERSION);
         }
+        refuseKeptZeroDate();
         return isZeroDate()
                 ? roundedZeroDate().toLocalTime()
                 : LocalTime.of(hour, minute, second, millisecond * NANOS_PER_MILLI);
@@ -266,6 +392,7 @@ final class UDateTimeFields {
         if (!hasDate()) {
             return LocalDateTime.of(TIME_BASE_DATE, toLocalTime());
         }
+        refuseKeptZeroDate();
         if (isZeroDate()) {
             return roundedZeroDate();
         }

@@ -38,6 +38,7 @@ import java.io.InputStream;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Time;
+import java.sql.Timestamp;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -139,6 +140,11 @@ public class KitCallableStatement extends CUBRIDCallableStatement {
         bind(index, x);
     }
 
+    @Override
+    public void setTimestamp(final int index, final Timestamp x) throws SQLException {
+        bind(index, x);
+    }
+
     /** Core makes a LOB of what it reads from the stream; the kit binds what it read. */
     @Override
     public void setBlob(final int index, final InputStream in) throws SQLException {
@@ -176,6 +182,21 @@ public class KitCallableStatement extends CUBRIDCallableStatement {
     @Override
     public void setInt(final String name, final int x) throws SQLException {
         setInt(position(name), x);
+    }
+
+    @Override
+    public void setString(final String name, final String x) throws SQLException {
+        setString(position(name), x);
+    }
+
+    @Override
+    public void setNull(final String name, final int sqlType) throws SQLException {
+        setNull(position(name), sqlType);
+    }
+
+    @Override
+    public void setTimestamp(final String name, final Timestamp x) throws SQLException {
+        setTimestamp(position(name), x);
     }
 
     @Override

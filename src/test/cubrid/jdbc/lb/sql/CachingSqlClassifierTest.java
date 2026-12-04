@@ -209,6 +209,29 @@ public class CachingSqlClassifierTest {
         assertEquals("rotated out by characters, not by count", 301, delegate.count);
     }
 
+    /** r9 m23 (T12): a generation rotated by characters counts its characters from 0 again. */
+    @Test
+    public void aGenerationRotatedByCharactersKeepsTextsAgain() {
+        StringBuilder pad = new StringBuilder();
+        while (pad.length() < 3990) {
+            pad.append('x');
+        }
+        CountingClassifier delegate = new CountingClassifier();
+        CachingSqlClassifier cache = new CachingSqlClassifier(delegate, 8192);
+        for (int i = 0; i < 300; i++) {
+            cache.classify("SELECT '" + pad + "', " + i);
+        }
+        final int rotated = delegate.count;
+
+        for (int round = 0; round < 3; round++) {
+            for (int i = 0; i < 10; i++) {
+                cache.classify("SELECT " + i);
+            }
+        }
+
+        assertEquals("ten short texts, each classified once", 10, delegate.count - rotated);
+    }
+
     @Test
     public void entrySurvivesOneRotationWithoutFullClear() {
         // maxEntries=2: A,B fill the hot generation; C overflows and rotates {A,B,C} to cold.

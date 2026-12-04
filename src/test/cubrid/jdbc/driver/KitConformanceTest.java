@@ -93,6 +93,7 @@ public class KitConformanceTest {
                             "setLong",
                             "setString",
                             "setTime",
+                            "setTimestamp",
                             "setObject",
                             "setBlob",
                             "setNull",

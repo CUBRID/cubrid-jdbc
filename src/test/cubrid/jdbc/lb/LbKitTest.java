@@ -37,6 +37,10 @@ import static org.junit.Assert.fail;
 
 import cubrid.jdbc.driver.CUBRIDJDBCErrorCode;
 import cubrid.jdbc.driver.KitServer;
+import cubrid.jdbc.jci.UErrorCode;
+import cubrid.jdbc.jci.UUnreachableHostList;
+import cubrid.jdbc.lb.config.LoadBalanceSettings;
+import cubrid.jdbc.lb.config.LoadBalanceUrlParser;
 import cubrid.jdbc.lb.statement.LBStatement;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
@@ -48,6 +52,8 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Timestamp;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -472,6 +478,81 @@ public class LbKitTest {
         }
     }
 
+    /** r9 m23 (W2): wasNull() answers for a NULL that getString read, as core's does. */
+    @Test
+    public void wasNullAfterGetStringReadANullIsTrue() throws Exception {
+        final CallableStatement cs = kit.open("readWeight=slave:1").prepareCall("CALL nulls(?)");
+        cs.registerOutParameter(1, Types.VARCHAR);
+        cs.execute();
+
+        assertEquals(null, cs.getString(1));
+        assertTrue(cs.wasNull());
+    }
+
+    /**
+     * r9 m23 (4b): the count core's getMoreResults() leaves (-1) stays once the CALL's leg was
+     * replaced, as core's stays after its reconnect.
+     */
+    @Test
+    public void aCallsCountAfterGetMoreResultsStaysOnceItsLegWasReplaced() throws Exception {
+        final Connection conn = onTheSiblingWriteLeg();
+        final CallableStatement cs = conn.prepareCall("CALL q(?)");
+        cs.setInt(1, 1);
+        cs.execute();
+        assertEquals(1, cs.getUpdateCount());
+        assertEquals(false, cs.getMoreResults());
+        assertEquals(-1, cs.getUpdateCount());
+
+        failTheWriteLegBack(conn);
+
+        assertEquals(-1, cs.getUpdateCount());
+    }
+
+    interface NamedSetter {
+        void set(CallableStatement cs) throws SQLException;
+    }
+
+    /**
+     * r9 m23 (N1-N3): a value set by name is bound again on the write leg a failover opens, as one
+     * set by its index is.
+     */
+    @Test
+    public void aValueSetByNameIsBoundAgainOnTheNextWriteLeg() throws Exception {
+        final Timestamp ts = Timestamp.valueOf("2026-01-02 03:04:05");
+        final Object[] values = {"v1", null, ts};
+        final NamedSetter[] setters = {
+            cs -> cs.setString("p1", "v1"),
+            cs -> cs.setNull("p1", Types.VARCHAR),
+            cs -> cs.setTimestamp("p1", ts)
+        };
+        for (int i = 0; i < setters.length; i++) {
+            final LbKit two = new LbKit(2);
+            try {
+                final Connection conn = two.open("readWeight=slave:1");
+                final CallableStatement cs = conn.prepareCall("CALL q(?, ?)");
+                setters[i].set(cs);
+                cs.setInt(2, 7);
+                cs.execute();
+                two.server.fault(two.rw(1), KitServer.Fault.REFUSE);
+                final Statement st = conn.createStatement();
+                try {
+                    st.executeUpdate("UPDATE t SET a = 1");
+                    fail("lost inside the transaction the CALL left open");
+                } catch (SQLException lost) {
+                    assertEquals(UErrorCode.ER_COMMUNICATION, lost.getErrorCode());
+                }
+                st.executeUpdate("UPDATE t SET a = 1"); // on node 2
+
+                cs.execute();
+
+                final String run = "CALL q(?, ?) " + Arrays.asList(values[i], Integer.valueOf(7));
+                assertEquals(two.server.requests().toString(), 1, two.runs(two.rw(2), run));
+            } finally {
+                two.close();
+            }
+        }
+    }
+
     /**
      * r9 m8: a closed CALL's getUpdateCount() refuses as core's does, closed by close() or with its
      * connection, and also after its leg was replaced; open, it says the count it held.
@@ -642,6 +723,39 @@ public class LbKitTest {
             assertTrue(!ps.isClosed());
         } finally {
             three.close();
+        }
+    }
+
+    /**
+     * r9 m23 (Q3): a master-read session reads on the write connection, as core's one connection
+     * does. Once that connection was replaced, a prepared statement's plan fails as core's fails
+     * after its reconnect, for its own run and for a SQL text it ran.
+     */
+    @Test
+    public void aPlanOfAReadOnTheReplacedWriteConnectionFails() throws Exception {
+        assertThePlanOfAReadOnTheReplacedWriteConnectionFails(false);
+    }
+
+    @Test
+    public void aPlanOfASqlTextReadOnTheReplacedWriteConnectionFails() throws Exception {
+        assertThePlanOfAReadOnTheReplacedWriteConnectionFails(true);
+    }
+
+    private void assertThePlanOfAReadOnTheReplacedWriteConnectionFails(final boolean sqlText)
+            throws Exception {
+        final Connection conn = kit.open("readWeight=master:1");
+        final PreparedStatement ps = conn.prepareStatement("SELECT a FROM t WHERE a > ?");
+        ps.setInt(1, 0);
+        rows(sqlText ? ps.executeQuery("SELECT b FROM t") : ps.executeQuery());
+        kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
+        conn.createStatement().executeUpdate("UPDATE t SET a = 1");
+        assertEquals("the write leg moved", 1, kit.runs(kit.rw(2), "UPDATE t SET a = 1"));
+
+        try {
+            ((cubrid.jdbc.driver.CUBRIDStatement) ps).getQueryplan();
+            fail("core's plan request fails after its reconnect");
+        } catch (SQLException gone) {
+            // core: -21017; LB: the closed statement's own error (spec 15.5.5)
         }
     }
 
@@ -1123,6 +1237,39 @@ public class LbKitTest {
                     !(r.physical == session && r.what.equals("CLOSE")));
         }
         assertEquals(Collections.emptyList(), kit.legLeaks());
+    }
+
+    /**
+     * r9 m23 (2b): a host given without a read port names one endpoint for both legs. Bound there
+     * after the master's broker refused, the legs share one connection, and none is left open once
+     * the session closes.
+     */
+    @Test
+    public void legsBoundOnOneEndpointShareItsConnection() throws Exception {
+        final KitServer server = new KitServer().node("oneportA", 33000).node("oneportB", 33000);
+        server.fault("oneportA:33000", KitServer.Fault.REFUSE);
+        final String url =
+                "jdbc:cubrid:loadbalance://oneportA:33000,oneportB:33000/kitdb:::?readWeight=slave:1";
+        final Properties info = new Properties();
+        try {
+            final Connection conn =
+                    LoadBalanceConnection.openFromSettings(
+                            url,
+                            info,
+                            LoadBalanceSettings.fromUrl(LoadBalanceUrlParser.parse(url), info),
+                            server);
+            final Statement st = conn.createStatement();
+            st.execute("SET @z = 9");
+            st.executeQuery("SELECT @z").close();
+            st.executeUpdate("UPDATE t SET a = 1");
+            assertEquals(server.requests().toString(), 1, server.live().size());
+
+            conn.close();
+
+            assertEquals(Collections.emptyList(), server.live());
+        } finally {
+            UUnreachableHostList.getInstance().remove("oneportA:33000");
+        }
     }
 
     private int physicalThatRan(final String sql) {

@@ -157,6 +157,40 @@ public class ReadLegReopenKitTest {
         assertTrue("the execution fails the leg back", failedBack);
     }
 
+    /**
+     * r9 m23 (R2): a reopen that gets through to a node listed unreachable, once the node's probe
+     * window is over, takes it off the list: another session's read goes there again.
+     */
+    @Test(timeout = 60000)
+    public void aReopenThatGetsThroughTakesTheNodeOffTheList() throws Exception {
+        kit.server.dialTimeoutMillis(300);
+        final Statement[] st = new Statement[3];
+        final ResultSet[] open = new ResultSet[3];
+        for (int i = 0; i < 3; i++) {
+            final Connection c =
+                    kit.open("readWeight=slave:1", "recoveryProbeIntervalMs", Integer.valueOf(500));
+            c.setNetworkTimeout(timer, 300);
+            st[i] = c.createStatement();
+            LbKitTest.rows(st[i].executeQuery("SELECT a FROM t"));
+            open[i] = st[i].executeQuery("SELECT a FROM t");
+            assertTrue(open[i].next());
+        }
+        kit.server.fault(kit.ro(2), KitServer.Fault.DIAL_TIMEOUT);
+        for (ResultSet each : open) {
+            fetchTimesOut(each);
+        }
+        LbKitTest.rows(st[0].executeQuery("SELECT x0 FROM t")); // the reopen fails: listed
+        kit.server.fault(kit.ro(2), KitServer.Fault.UP); // before core's health check sees it
+        Thread.sleep(600); // past the probe window
+        LbKitTest.rows(st[1].executeQuery("SELECT x1 FROM t")); // the reopen gets through
+
+        LbKitTest.rows(st[2].executeQuery("SELECT x2 FROM t"));
+
+        assertEquals(0, answered(kit.ro(2), "EXECUTE SELECT x0"));
+        assertEquals(1, answered(kit.ro(2), "EXECUTE SELECT x1"));
+        assertEquals("the node is off the list", 1, answered(kit.ro(2), "EXECUTE SELECT x2"));
+    }
+
     /** Successful requests on {@code endpoint} that start with {@code prefix}. */
     private int answered(final String endpoint, final String prefix) {
         int n = 0;

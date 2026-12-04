@@ -97,4 +97,29 @@ public class QueryPlanWhileRunningKitTest {
         }
         assertTrue(kit.log().toString(), readLegFailedOver);
     }
+
+    /**
+     * r9 m23 (R6): the plan request without a SQL text waits too. Its statement's last run was on
+     * the write leg, beside the held read.
+     */
+    @Test(timeout = 60000)
+    public void aPlanRequestWithoutATextWaitsForTheRunningRead() throws Exception {
+        final Connection conn = kit.open("readWeight=slave:1");
+        final Statement reader = conn.createStatement();
+        final Statement planner = conn.createStatement();
+        planner.executeUpdate("UPDATE t SET a = 1");
+        final String read = "SELECT a FROM t";
+        final KitServer.Hold held = kit.server.hold("EXECUTE " + read);
+        final Future<?> reading = threads.submit(() -> LbKitTest.rows(reader.executeQuery(read)));
+        assertTrue(held.reached.await(10, TimeUnit.SECONDS));
+
+        final Future<String> planning =
+                threads.submit(() -> ((CUBRIDStatement) planner).getQueryplan());
+        Thread.sleep(300);
+
+        assertFalse("the plan request ran beside the read", planning.isDone());
+        held.release.countDown();
+        reading.get(10, TimeUnit.SECONDS);
+        planning.get(10, TimeUnit.SECONDS);
+    }
 }

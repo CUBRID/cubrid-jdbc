@@ -36,6 +36,7 @@ import static org.junit.Assert.fail;
 
 import cubrid.jdbc.driver.CUBRIDConnection;
 import cubrid.jdbc.driver.CUBRIDJDBCErrorCode;
+import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.net.InetAddress;
@@ -191,6 +192,82 @@ public final class ConnectionAbortTest {
             } catch (ExecutionException e) {
                 assertTrue(String.valueOf(e.getCause()), e.getCause() instanceof UJciException);
                 assertEquals(UErrorCode.ER_IS_CLOSED, ((UJciException) e.getCause()).getJciError());
+            }
+        } finally {
+            waiter.shutdownNow();
+        }
+    }
+
+    @Test(timeout = 10000)
+    public void aReconnectAbortedDuringTheHandshakeFailsAsClosedBeforeTheLogin() throws Exception {
+        final UClientSideConnection u =
+                new UClientSideConnection(
+                        "127.0.0.1", broker.getLocalPort(), "demodb", "dba", "", null);
+        u.casInfo = new byte[UConnection.CAS_INFO_SIZE];
+        u.casInfo[UConnection.CAS_INFO_STATUS] = UConnection.CAS_INFO_STATUS_ACTIVE;
+        ExecutorService waiter = Executors.newSingleThreadExecutor();
+        try {
+            Future<Void> reconnect =
+                    waiter.submit(
+                            () -> {
+                                u.setBeginTime();
+                                u.checkReconnect();
+                                return null;
+                            });
+            try (Socket reconnecting = broker.accept()) {
+                DataInputStream fromDriver = new DataInputStream(reconnecting.getInputStream());
+                fromDriver.readFully(new byte[UConnection.driverInfo.length]); // the handshake
+
+                u.abort();
+                // The handshake is answered only after abort, and the login would get no answer.
+                new DataOutputStream(reconnecting.getOutputStream()).writeInt(0);
+
+                try {
+                    reconnect.get(5, TimeUnit.SECONDS);
+                    fail("an aborted reconnect must not go on to the login");
+                } catch (ExecutionException e) {
+                    assertTrue(String.valueOf(e.getCause()), e.getCause() instanceof UJciException);
+                    assertEquals(
+                            UErrorCode.ER_IS_CLOSED, ((UJciException) e.getCause()).getJciError());
+                }
+            }
+        } finally {
+            waiter.shutdownNow();
+        }
+    }
+
+    @Test(timeout = 10000)
+    public void aReconnectAbortedDuringTheLoginFailsAsClosed() throws Exception {
+        final UClientSideConnection u =
+                new UClientSideConnection(
+                        "127.0.0.1", broker.getLocalPort(), "demodb", "dba", "", null);
+        u.casInfo = new byte[UConnection.CAS_INFO_SIZE];
+        u.casInfo[UConnection.CAS_INFO_STATUS] = UConnection.CAS_INFO_STATUS_ACTIVE;
+        ExecutorService waiter = Executors.newSingleThreadExecutor();
+        try {
+            Future<Void> reconnect =
+                    waiter.submit(
+                            () -> {
+                                u.setBeginTime();
+                                u.checkReconnect();
+                                return null;
+                            });
+            try (Socket reconnecting = broker.accept()) {
+                DataInputStream fromDriver = new DataInputStream(reconnecting.getInputStream());
+                fromDriver.readFully(new byte[UConnection.driverInfo.length]); // the handshake
+                new DataOutputStream(reconnecting.getOutputStream()).writeInt(0);
+                fromDriver.read(); // wait until the login request has arrived
+
+                u.abort();
+
+                try {
+                    reconnect.get(5, TimeUnit.SECONDS);
+                    fail("the login must fail once its socket is closed");
+                } catch (ExecutionException e) {
+                    assertTrue(String.valueOf(e.getCause()), e.getCause() instanceof UJciException);
+                    assertEquals(
+                            UErrorCode.ER_IS_CLOSED, ((UJciException) e.getCause()).getJciError());
+                }
             }
         } finally {
             waiter.shutdownNow();

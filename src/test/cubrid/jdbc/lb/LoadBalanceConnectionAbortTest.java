@@ -35,6 +35,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+import cubrid.jdbc.driver.CUBRIDConnection;
 import cubrid.jdbc.driver.CUBRIDJDBCErrorCode;
 import cubrid.jdbc.jci.UConnection;
 import cubrid.jdbc.jci.UErrorCode;
@@ -72,6 +73,7 @@ public final class LoadBalanceConnectionAbortTest {
 
     private final Leg rwLeg = new Leg("rw", 33000);
     private final Leg roLeg = new Leg("ro1", 33001);
+    private final Leg reopenedRwLeg = new Leg("rw", 33000);
     private final AtomicInteger opens = new AtomicInteger();
     private LoadBalanceConnection conn;
 
@@ -90,7 +92,10 @@ public final class LoadBalanceConnectionAbortTest {
                 new JdbcConnectionFactory() {
                     public Connection getConnection(final String url, final Properties info) {
                         opens.incrementAndGet();
-                        return url.contains("ro1:33001") ? roLeg : rwLeg;
+                        if (url.contains("ro1:33001")) {
+                            return roLeg;
+                        }
+                        return rwLeg.socket.isClosed() ? reopenedRwLeg : rwLeg;
                     }
                 };
         LoadBalanceSettings settings = LbTestSettings.forTopology(topo);
@@ -223,6 +228,39 @@ public final class LoadBalanceConnectionAbortTest {
     }
 
     @Test
+    public void aLegReopenedAfterAbortIsClosedWithoutRunningTheStatement() throws SQLException {
+        Statement stmt = conn.createStatement();
+        // As from another thread, after the update passed the session's closed check: looking the
+        // RW leg up asks it whether it is closed.
+        rwLeg.whenAskedIfClosed = () -> conn.abort(new ArrayList<Runnable>()::add);
+
+        try {
+            stmt.executeUpdate("UPDATE t SET v = 1");
+            fail("an update must not run once its session is aborted");
+        } catch (SQLException e) {
+            assertEquals(CUBRIDJDBCErrorCode.connection_closed, e.getErrorCode());
+        }
+        assertEquals(Arrays.asList("abort"), rwLeg.calls);
+        assertEquals(Arrays.asList("close"), reopenedRwLeg.calls);
+    }
+
+    @Test
+    public void aLegClaimedWhileAbortRunsIsClosedWithoutRunningTheStatement() throws SQLException {
+        Statement stmt = conn.createStatement();
+        rwLeg.socket.abort(); // the RW leg drops, so the update opens it again
+        // As from another thread, while the session takes the reopened leg as its own.
+        reopenedRwLeg.whenClaimed = () -> conn.abort(new ArrayList<Runnable>()::add);
+
+        try {
+            stmt.executeUpdate("UPDATE t SET v = 1");
+            fail("an update must not run on a leg opened for an aborted session");
+        } catch (SQLException e) {
+            assertEquals(CUBRIDJDBCErrorCode.connection_closed, e.getErrorCode());
+        }
+        assertEquals(Arrays.asList("close"), reopenedRwLeg.calls);
+    }
+
+    @Test
     public void aCloseAfterARefusedAbortReleasesTheSession() throws SQLException {
         try {
             conn.abort(
@@ -263,6 +301,12 @@ public final class LoadBalanceConnectionAbortTest {
         // Runs while an update on this leg waits for the server.
         private SqlAction whileRunning = () -> {};
 
+        // Runs when the session asks whether this leg is closed.
+        private SqlAction whenAskedIfClosed = () -> {};
+
+        // Runs when the session takes this leg's socket as its own.
+        private SqlAction whenClaimed = () -> {};
+
         private final UConnection socket =
                 new UConnection() {
                     public void endTransaction(final boolean type) {}
@@ -273,6 +317,16 @@ public final class LoadBalanceConnectionAbortTest {
 
                     public boolean getAutoCommit() {
                         return true;
+                    }
+
+                    @Override
+                    public void setCUBRIDConnection(final CUBRIDConnection owner) {
+                        super.setCUBRIDConnection(owner);
+                        try {
+                            whenClaimed.run();
+                        } catch (SQLException e) {
+                            throw new IllegalStateException(e);
+                        }
                     }
                 };
 
@@ -287,7 +341,7 @@ public final class LoadBalanceConnectionAbortTest {
         }
 
         @Override
-        protected Object dispatch(final String name, final Object[] args) {
+        protected Object dispatch(final String name, final Object[] args) throws SQLException {
             if ("abort".equals(name) || "close".equals(name)) {
                 calls.add(name);
             }
@@ -296,6 +350,7 @@ public final class LoadBalanceConnectionAbortTest {
                 ((Executor) args[0]).execute(() -> calls.add("leg close task"));
             }
             if ("isClosed".equals(name)) {
+                whenAskedIfClosed.run();
                 return Boolean.valueOf(socket.isClosed());
             }
             if ("createStatement".equals(name)) {

@@ -485,6 +485,28 @@ public class SessionSetStatementTest {
                                 + " INSTANCES"));
     }
 
+    /** r9 m4: a clause is named by its first word, not by a word in a comment. */
+    @Test
+    public void aCommentDoesNotNameATransactionClause() {
+        final String isolation =
+                "SET TRANSACTION ISOLATION LEVEL READ COMMITTED /* lock timeout stays */";
+        assertEquals(isolation, replay(isolation).get(SessionSetStatement.ISOLATION_LEVEL_KEY));
+        assertEquals(Collections.emptySet(), pins(isolation));
+        final String lock = "SET TRANSACTION LOCK TIMEOUT 10 -- not the isolation level";
+        assertEquals(lock, replay(lock).get(SessionSetStatement.LOCK_TIMEOUT_KEY));
+        assertEquals(Collections.emptySet(), pins(lock));
+        final String before = "SET TRANSACTION /* isolation */ LOCK TIMEOUT 10";
+        assertEquals(
+                Collections.singleton(SessionSetStatement.LOCK_TIMEOUT_KEY),
+                replay(before).keySet());
+        assertEquals(
+                Arrays.asList(
+                        "SET TRANSACTION ISOLATION LEVEL 4 /* no lock timeout */",
+                        "SET TRANSACTION LOCK TIMEOUT 5"),
+                replayed(
+                        "SET TRANSACTION ISOLATION LEVEL 4 /* no lock timeout */, LOCK TIMEOUT 5"));
+    }
+
     @Test
     public void optimizationLevelIsReplayedLikeItsParameter() {
         // Levels 2/258/514 plan without executing, so a read leg left at 1 would return rows.

@@ -767,35 +767,37 @@ public final class SessionSetStatement {
             final String stmt, final String written, final int pos) {
         final int comma = secondClauseComma(stmt, pos);
         if (comma < 0) {
-            return parseTransactionClause(stmt.trim(), written.trim());
+            return parseTransactionClause(wordAt(stmt, pos), stmt.trim(), written.trim());
         }
         final String head = stmt.substring(0, pos).trim();
         final String writtenHead = written.substring(0, pos).trim();
         return new Builder()
                 .then(
                         parseTransactionClause(
+                                wordAt(stmt, pos),
                                 head + " " + stmt.substring(pos, comma).trim(),
                                 writtenHead + " " + written.substring(pos, comma).trim()))
                 .then(
                         parseTransactionClause(
+                                wordAt(stmt, comma + 1),
                                 head + " " + stmt.substring(comma + 1).trim(),
                                 writtenHead + " " + written.substring(comma + 1).trim()))
                 .build();
     }
 
-    /** A {@code SET TRANSACTION} with one clause, {@code written} as written. */
+    /**
+     * A {@code SET TRANSACTION} with one clause, {@code written} as written. The clause's first
+     * word names it, as the engine reads it; a word in a comment does not (r9 m4).
+     */
     private static SessionSetStatement parseTransactionClause(
-            final String text, final String written) {
-        final String upper = text.toUpperCase(Locale.ROOT);
-        final boolean isolation = upper.contains("ISOLATION");
-        final boolean lockTimeout = upper.contains("TIMEOUT");
-        if (!isolation && !lockTimeout) {
-            return NONE_RESULT;
+            final String clause, final String text, final String written) {
+        if ("ISOLATION".equals(clause)) {
+            return replayOrPin(ISOLATION_LEVEL_KEY, text, written);
         }
-        if (isolation && lockTimeout) {
-            return pin(UNKNOWN_PIN);
+        if ("LOCK".equals(clause)) {
+            return replayOrPin(LOCK_TIMEOUT_KEY, text, written);
         }
-        return replayOrPin(isolation ? ISOLATION_LEVEL_KEY : LOCK_TIMEOUT_KEY, text, written);
+        return NONE_RESULT;
     }
 
     /**

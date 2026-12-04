@@ -106,7 +106,10 @@ public class CachingSqlClassifierTest {
         }
     }
 
-    /** r8 m1: the engine reads a quoted method name as the method, and hides its password too. */
+    /**
+     * r8 m1: the engine reads a quoted method name as the method, and hides its password too. r9
+     * m20: add_user holds neither password nor login, so only the quoted name keeps it out.
+     */
     @Test
     public void aCredentialCallWithAQuotedNameIsNotKept() {
         for (String sql :
@@ -114,7 +117,10 @@ public class CachingSqlClassifierTest {
                     "CALL \"login\"('u', 'pw') ON CLASS db_user",
                     "CALL [add_user]('fred', 's3cret') ON CLASS db_user",
                     "CALL `set_password`('s3cret') ON CLASS db_user",
-                    "{call dba.\"login\"(?, ?)}"
+                    "{call dba.\"login\"(?, ?)}",
+                    "CALL \"add_user\"('fred', 's3cret') ON CLASS db_user",
+                    "CALL `add_user`('fred', 's3cret') ON CLASS db_user",
+                    "CALL dba.\"add_user\" /* c */ ('fred', 's3cret') ON CLASS db_user"
                 }) {
             CountingClassifier delegate = new CountingClassifier();
             CachingSqlClassifier cache = new CachingSqlClassifier(delegate, 8192);

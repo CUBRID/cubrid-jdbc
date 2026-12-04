@@ -33,6 +33,7 @@ package cubrid.jdbc.driver;
 
 import cubrid.jdbc.jci.KitUConnection;
 import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.util.Map;
 import java.util.TreeMap;
@@ -245,6 +246,18 @@ public class KitPreparedStatement extends CUBRIDPreparedStatement {
     public String getQueryplan() throws SQLException {
         getMaxRows();
         return "plan";
+    }
+
+    /**
+     * Core's lock and closed check. Core answers from the columns its prepare returned; the kit's
+     * returns none, and core answers null for a statement without columns.
+     */
+    @Override
+    public synchronized ResultSetMetaData getMetaData() throws SQLException {
+        if (isClosed()) {
+            throw con.createCUBRIDException(CUBRIDJDBCErrorCode.statement_closed, null);
+        }
+        return null;
     }
 
     @Override

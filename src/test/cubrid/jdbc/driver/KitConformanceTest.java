@@ -69,7 +69,8 @@ public class KitConformanceTest {
 
     /**
      * The only methods a kit class may replace: the wire, the parameter names core asks the server
-     * for ({@code position}), and the holdability core's rule gives.
+     * for ({@code position}), the columns its prepare returned ({@code getMetaData}), and the
+     * holdability core's rule gives.
      */
     private static final Set<String> WIRE =
             new HashSet<String>(
@@ -85,6 +86,7 @@ public class KitConformanceTest {
                             "executeBatch",
                             "cancel",
                             "getQueryplan",
+                            "getMetaData",
                             "complete",
                             "getHoldability",
                             "setInt",

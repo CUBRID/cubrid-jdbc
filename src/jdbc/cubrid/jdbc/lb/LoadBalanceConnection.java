@@ -796,7 +796,8 @@ public class LoadBalanceConnection extends CUBRIDConnection {
         // scrollable logical PS is backed by a scrollable physical PS.
         final String ownerId = "ps-" + PS_OWNER_SEQ.incrementAndGet();
         return new LBPreparedStatement.PhysicalPsProvider() {
-            private PreparedStatement lastPrepared;
+            // Read by getMetaData() and the setters outside the connection's lock.
+            private volatile PreparedStatement lastPrepared;
             private boolean lastOnWriteConnection = true;
 
             public PreparedStatement getPreparedStatement(

@@ -184,9 +184,10 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
     /**
      * The physical statement a setter or {@code addBatch()} is checked on. One closed under this
      * statement, as replacing its leg does, is prepared again here, once, on a leg already open
-     * ({@link PhysicalPsProvider#prepareForBindCheck}): a setter changes no leg and waits for no
-     * node. A failure of that prepare is the execution's to report: the check waits for it, as
-     * after a deferred prepare.
+     * ({@link PhysicalPsProvider#prepareForBindCheck}): a setter changes no leg and dials no node,
+     * but that prepare waits for a statement running on the leg or a dial of the connection's (spec
+     * §15.5.14, r9 m12). A failure of that prepare is the execution's to report: the check waits
+     * for it, as after a deferred prepare.
      */
     private PreparedStatement bindCheckStatement() throws SQLException {
         if (phyPsProvider.takeClosedBindCheck()) {
@@ -410,17 +411,30 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
 
     /* ===== metadata =====*/
     /**
-     * Metadata runs through the failover handler like an execute, because reaching it means a
-     * physical prepare: an eager prepare that hit a dead broker was deferred (see {@link
-     * #prepareTolerantOfUnreachable}), so this call is the one that prepares. Unprotected, it threw
-     * at the application while a sibling endpoint was alive. Retry is unconditionally safe here -
-     * describing a statement has no side effect and consumes no parameter stream - so {@code
+     * Core answers from the columns its prepare returned and waits for no other statement; so does
+     * this while the statement it prepared is open (r9 m12).
+     *
+     * <p>Otherwise metadata runs through the failover handler like an execute, because reaching it
+     * means a physical prepare: an eager prepare that hit a dead broker was deferred (see {@link
+     * #prepareTolerantOfUnreachable}), or its leg's replacement closed the statement. Unprotected,
+     * it threw at the application while a sibling endpoint was alive. Retry is unconditionally safe
+     * here - describing a statement has no side effect and consumes no parameter stream - so {@code
      * retrySafe} is {@code true}; a WRITE-target statement runs again only when connecting failed,
      * as the handler replays {@code TO_READ_WRITE} only then.
      */
     public ResultSetMetaData getMetaData() throws SQLException {
         checkIsOpen();
 
+        final PreparedStatement prepared = phyPsProvider.preparedForBindCheck();
+        if (prepared != null) {
+            try {
+                return prepared.getMetaData();
+            } catch (SQLException e) {
+                if (!prepared.isClosed()) {
+                    throw e;
+                }
+            }
+        }
         final RouteTarget target = resolveRouteTarget();
 
         return statementDelegate.commandWithFailover(

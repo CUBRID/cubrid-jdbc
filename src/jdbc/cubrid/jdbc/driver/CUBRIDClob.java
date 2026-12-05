@@ -264,6 +264,10 @@ public class CUBRIDClob implements Clob {
             /* a lone window keeps no cursor open */
             try {
                 String s = readChars(in, length);
+                if (s.isEmpty() && pos > 1) {
+                    /* past the end: the value ends somewhere before pos, which says nothing of its length */
+                    return s;
+                }
                 lastEnd = pos + s.length();
                 if (s.length() < length) {
                     knownChars = lastEnd - 1;
@@ -311,16 +315,17 @@ public class CUBRIDClob implements Clob {
         return false;
     }
 
+    /* length may be far beyond the value (getSubString (1, Integer.MAX_VALUE)): the memory grows with what is read */
     private String readChars(Reader in, int length) throws SQLException {
-        char[] buf = new char[length];
-        int total = 0;
+        char[] buf = new char[Math.min(length, CLOB_MAX_IO_CHARS)];
+        StringBuilder sb = new StringBuilder(buf.length);
         try {
-            while (total < length) {
-                int got = in.read(buf, total, length - total);
+            while (sb.length() < length) {
+                int got = in.read(buf, 0, Math.min(buf.length, length - sb.length()));
                 if (got <= 0) {
                     break;
                 }
-                total += got;
+                sb.append(buf, 0, got);
             }
         } catch (IOException e) {
             if (e.getCause() instanceof SQLException) {
@@ -328,7 +333,7 @@ public class CUBRIDClob implements Clob {
             }
             throw conn.createCUBRIDException(CUBRIDJDBCErrorCode.ioexception_in_stream, e);
         }
-        return new String(buf, 0, total);
+        return sb.toString();
     }
 
     private void closeSeqReader() {

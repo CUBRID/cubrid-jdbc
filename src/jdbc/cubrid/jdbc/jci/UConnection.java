@@ -112,8 +112,15 @@ public abstract class UConnection {
     /* CAS-issued session id required (not just optionally checked) for QC/X1 query cancel,
      * see KVE-2026-1827 and engine ticket CBRD-27389, and the byte-stream transport, uploads and
      * downloads (UFunctionCode.STREAM_*). Mirrors src/broker/cas_protocol.h's
-     * PROTOCOL_V13 (engine) and src/cci/broker_cas_protocol.h's PROTOCOL_V13 (CCI). */
+     * PROTOCOL_V13 (engine) and src/cci/broker_cas_protocol.h's PROTOCOL_V13 (CCI).
+     * Also a BLOB/CLOB column led by INTERNAL_LOB_WIRE_REF / _INLINE */
     public static final int PROTOCOL_V13 = 13;
+
+    /* Leading byte of every BLOB/CLOB column sent to a PROTOCOL_V13 driver: it says whether the payload is a
+     * reference to stored content or the content itself.  The column type alone cannot distinguish them,
+     * because a scalar function result (CHAR_TO_CLOB('x')) is a LOB value with no storage behind it. */
+    public static final byte INTERNAL_LOB_WIRE_INLINE = 0;
+    public static final byte INTERNAL_LOB_WIRE_REF = 1;
 
     /* Current protocol version */
     protected static final byte CAS_PROTOCOL_VERSION = PROTOCOL_V13;
@@ -1059,7 +1066,7 @@ public abstract class UConnection {
             if (errorHandler.getErrorCode() != UErrorCode.ER_NO_ERROR) return null;
 
             outBuffer.newRequest(output, UFunctionCode.NEW_LOB);
-            outBuffer.addInt(lob_type);
+            outBuffer.addInt(typeForBroker((byte) lob_type));
 
             UInputBuffer inBuffer;
             inBuffer = send_recv_msg();
@@ -1881,6 +1888,38 @@ public abstract class UConnection {
         deferred_close_handle.clear();
     }
 
+    /* Bumped whenever a server stream session may start or end, so an upload in progress can tell its
+     * session is gone instead of writing into one opened later (by a COPY, say). */
+    private long streamSessionCount = 0;
+
+    public synchronized long getStreamSessionCount() {
+        return streamSessionCount;
+    }
+
+    public synchronized void noteStreamSessionChange() {
+        streamSessionCount++;
+    }
+
+    /* a transaction end drops the stream session; in autocommit every execute ends one */
+    void noteRequest(UFunctionCode code) {
+        switch (code) {
+            case END_TRANSACTION:
+            case XA_END_TRAN:
+                noteStreamSessionChange();
+                break;
+            case EXECUTE:
+            case EXECUTE_BATCH_STATEMENT:
+            case EXECUTE_BATCH_PREPAREDSTATEMENT:
+            case PREPARE_AND_EXECUTE:
+                if (getAutoCommit()) {
+                    noteStreamSessionChange();
+                }
+                break;
+            default:
+                break;
+        }
+    }
+
     UInputBuffer send_recv_msg(boolean recv_result, int timeout) throws UJciException, IOException {
         byte prev_casinfo[] = casInfo;
         UInputBuffer inputBuffer;
@@ -1986,6 +2025,44 @@ public abstract class UConnection {
 
     public int brokerProtocolVersion() {
         return protocolVersion;
+    }
+
+    /* Internal BLOB/CLOB and the stream requests came with PROTOCOL_V13; an older broker has only
+     * the external-file BLOB/CLOB, so the driver works with it as before them. */
+    public boolean brokerSpeaksV13() {
+        return protocolVersion >= PROTOCOL_V13;
+    }
+
+    /* A broker before V13 numbers its external-file BLOB/CLOB 23/24, which this driver keeps as
+     * BFILE/CFILE (35/36). Every type code read from or sent to such a broker swaps the two pairs. */
+    byte typeForBroker(byte type) {
+        if (brokerSpeaksV13()) {
+            return type;
+        }
+        switch (type) {
+            case UUType.U_TYPE_BLOB:
+                return UUType.U_TYPE_BFILE;
+            case UUType.U_TYPE_CLOB:
+                return UUType.U_TYPE_CFILE;
+            case UUType.U_TYPE_BFILE:
+                return UUType.U_TYPE_BLOB;
+            case UUType.U_TYPE_CFILE:
+                return UUType.U_TYPE_CLOB;
+            default:
+                return type;
+        }
+    }
+
+    /* BFILE/CFILE came with PROTOCOL_V13. An older broker's external LOB is its BLOB/CLOB, made by
+     * createBlob/createClob, so a BFILE/CFILE asked of it is a version mismatch. */
+    public synchronized boolean refuseFileLob() {
+        errorHandler = new UError(this);
+        if (brokerSpeaksV13()) {
+            return false;
+        }
+        errorHandler.setDBError(
+                UErrorCode.CAS_ER_VERSION, UErrorCode.codeToCASMessage(UErrorCode.CAS_ER_VERSION));
+        return true;
     }
 
     /* The byte-stream requests (UFunctionCode.STREAM_*) on this connection. */

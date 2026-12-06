@@ -195,7 +195,7 @@ public class UClientSideConnection extends UConnection {
         if (needReconnection == true) {
             try {
                 reconnect();
-            } catch (IOException e) {
+            } catch (IOException | UJciException e) {
                 if (aborted) {
                     throw createJciException(UErrorCode.ER_IS_CLOSED);
                 }
@@ -224,6 +224,9 @@ public class UClientSideConnection extends UConnection {
 
             do {
                 for (int hostId = 0; hostId < altHosts.size(); hostId++) {
+                    if (aborted) {
+                        throw createJciException(UErrorCode.ER_IS_CLOSED);
+                    }
                     /*
                      * if all hosts turn out to be unreachable, ignore host
                      * reachability and try one more time

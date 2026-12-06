@@ -42,8 +42,10 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -271,6 +273,90 @@ public final class ConnectionAbortTest {
             }
         } finally {
             waiter.shutdownNow();
+        }
+    }
+
+    @Test(timeout = 10000)
+    public void aFailedHandshakeAfterAbortFailsAsClosed() throws Exception {
+        final UClientSideConnection u =
+                new UClientSideConnection(
+                        "127.0.0.1", broker.getLocalPort(), "demodb", "dba", "", null);
+        u.casInfo = new byte[UConnection.CAS_INFO_SIZE];
+        u.casInfo[UConnection.CAS_INFO_STATUS] = UConnection.CAS_INFO_STATUS_ACTIVE;
+        ExecutorService waiter = Executors.newSingleThreadExecutor();
+        try {
+            Future<Void> reconnect =
+                    waiter.submit(
+                            () -> {
+                                u.setBeginTime();
+                                u.checkReconnect();
+                                return null;
+                            });
+            try (Socket reconnecting = broker.accept()) {
+                DataInputStream fromDriver = new DataInputStream(reconnecting.getInputStream());
+                fromDriver.readFully(new byte[UConnection.driverInfo.length]); // the handshake
+
+                u.abort();
+                // The broker then fails the handshake: it closes without answering.
+            }
+
+            try {
+                reconnect.get(5, TimeUnit.SECONDS);
+                fail("an aborted reconnect must fail as closed however the broker fails");
+            } catch (ExecutionException e) {
+                assertTrue(String.valueOf(e.getCause()), e.getCause() instanceof UJciException);
+                assertEquals(UErrorCode.ER_IS_CLOSED, ((UJciException) e.getCause()).getJciError());
+            }
+        } finally {
+            waiter.shutdownNow();
+        }
+    }
+
+    @Test(timeout = 10000)
+    public void aReconnectAbortedWhileAHostFailsDoesNotTryTheNextHost() throws Exception {
+        ServerSocket nextBroker = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+        String host = "127.0.0.1:" + broker.getLocalPort();
+        String nextHost = "127.0.0.1:" + nextBroker.getLocalPort();
+        final UClientSideConnection u =
+                new UClientSideConnection(
+                        new ArrayList<>(Arrays.asList(host, nextHost)), "demodb", "dba", "", null);
+        u.casInfo = new byte[UConnection.CAS_INFO_SIZE];
+        u.casInfo[UConnection.CAS_INFO_STATUS] = UConnection.CAS_INFO_STATUS_ACTIVE;
+        ExecutorService waiter = Executors.newSingleThreadExecutor();
+        try {
+            Future<Void> reconnect =
+                    waiter.submit(
+                            () -> {
+                                u.setBeginTime();
+                                u.checkReconnect();
+                                return null;
+                            });
+            try (Socket reconnecting = broker.accept()) {
+                DataInputStream fromDriver = new DataInputStream(reconnecting.getInputStream());
+                fromDriver.readFully(new byte[UConnection.driverInfo.length]); // the handshake
+
+                u.abort();
+                // The host then fails: it closes without answering the handshake.
+            }
+
+            try {
+                reconnect.get(5, TimeUnit.SECONDS);
+                fail("an aborted reconnect must not go on to the next host");
+            } catch (ExecutionException e) {
+                assertTrue(String.valueOf(e.getCause()), e.getCause() instanceof UJciException);
+                assertEquals(UErrorCode.ER_IS_CLOSED, ((UJciException) e.getCause()).getJciError());
+            }
+            nextBroker.setSoTimeout(100);
+            try {
+                nextBroker.accept().close();
+                fail("the next host must not be tried");
+            } catch (SocketTimeoutException expected) {
+            }
+        } finally {
+            waiter.shutdownNow();
+            nextBroker.close();
+            UUnreachableHostList.getInstance().remove(host);
+            UUnreachableHostList.getInstance().remove(nextHost);
         }
     }
 

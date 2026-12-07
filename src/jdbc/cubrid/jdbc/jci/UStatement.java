@@ -590,7 +590,7 @@ public class UStatement implements AutoCloseable {
             e.toUError(localError);
         } catch (IOException e) {
             relatedConnection.logException(e);
-            localError.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            localError.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
         return localError;
     }
@@ -648,7 +648,7 @@ public class UStatement implements AutoCloseable {
         } catch (IOException e) {
             if (relatedConnection.isActive()) {
                 e.setStackTrace(e.getStackTrace());
-                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             }
         } finally {
             currentFirstCursor = cursorPosition = totalTupleNumber = fetchedTupleNumber = 0;
@@ -712,7 +712,7 @@ public class UStatement implements AutoCloseable {
             e.toUError(errorHandler);
         } catch (IOException e) {
             relatedConnection.logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
     }
 
@@ -981,7 +981,7 @@ public class UStatement implements AutoCloseable {
             e.toUError(errorHandler);
         } catch (IOException e) {
             relatedConnection.logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
 
         if (relatedConnection.isErrorToReconnect(errorHandler.getJdbcErrorCode())) {
@@ -1001,7 +1001,7 @@ public class UStatement implements AutoCloseable {
                     e.toUError(errorHandler);
                 } catch (IOException e) {
                     relatedConnection.logException(e);
-                    errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                    errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
                 }
             }
         }
@@ -1021,7 +1021,7 @@ public class UStatement implements AutoCloseable {
                     e.toUError(errorHandler);
                 } catch (IOException e) {
                     relatedConnection.logException(e);
-                    errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                    errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
                 }
             }
         } while (loop
@@ -1161,7 +1161,7 @@ public class UStatement implements AutoCloseable {
         } catch (IOException e) {
             relatedConnection.logException(e);
             if (errorHandler.getErrorCode() != UErrorCode.ER_CONNECTION)
-                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
 
         if (relatedConnection.isErrorToReconnect(errorHandler.getJdbcErrorCode())) {
@@ -1181,7 +1181,7 @@ public class UStatement implements AutoCloseable {
                     e.toUError(errorHandler);
                 } catch (IOException e) {
                     relatedConnection.logException(e);
-                    errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                    errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
                 }
             }
         }
@@ -1201,7 +1201,7 @@ public class UStatement implements AutoCloseable {
                     e.toUError(errorHandler);
                 } catch (IOException e) {
                     relatedConnection.logException(e);
-                    errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                    errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
                 }
             }
         } while (loop
@@ -1836,7 +1836,7 @@ public class UStatement implements AutoCloseable {
         } catch (IOException e) {
             relatedConnection.logException(e);
             cursorPosition = currentCursor;
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             return;
         }
 
@@ -1879,7 +1879,7 @@ public class UStatement implements AutoCloseable {
         } catch (IOException e) {
             relatedConnection.logException(e);
             closeInternal();
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             return false;
         }
 
@@ -1988,7 +1988,7 @@ public class UStatement implements AutoCloseable {
             e.toUError(errorHandler);
         } catch (IOException e) {
             relatedConnection.logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
     }
 
@@ -2047,7 +2047,7 @@ public class UStatement implements AutoCloseable {
             e.toUError(errorHandler);
         } catch (IOException e) {
             relatedConnection.logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
     }
 
@@ -2091,7 +2091,7 @@ public class UStatement implements AutoCloseable {
             e.toUError(errorHandler);
         } catch (IOException e) {
             relatedConnection.logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
 
         if (relatedConnection.isErrorToReconnect(errorHandler.getJdbcErrorCode())) {
@@ -2110,7 +2110,7 @@ public class UStatement implements AutoCloseable {
                     e.toUError(errorHandler);
                 } catch (IOException e) {
                     relatedConnection.logException(e);
-                    errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                    errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
                 }
             }
         }
@@ -2146,7 +2146,7 @@ public class UStatement implements AutoCloseable {
         } catch (IOException e) {
             relatedConnection.logException(e);
             closeInternal();
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             return null;
         }
 
@@ -2185,7 +2185,7 @@ public class UStatement implements AutoCloseable {
         } catch (IOException e) {
             relatedConnection.logException(e);
             closeInternal();
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             return false;
         }
 

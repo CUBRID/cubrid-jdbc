@@ -48,6 +48,7 @@ public class UError {
     private int serverErrorCode;
     private String errorMessage;
     private StackTraceElement[] stackTrace;
+    private Throwable cause;
 
     UError(UConnection c) {
         connection = c;
@@ -110,16 +111,23 @@ public class UError {
         errorMessage = object.errorMessage;
         serverErrorCode = object.serverErrorCode;
         stackTrace = object.stackTrace;
+        cause = object.cause;
     }
 
     synchronized void setDBError(int code, String message) {
         jciErrorCode = UErrorCode.ER_DBMS;
         serverErrorCode = code;
         errorMessage = message;
+        cause = null;
     }
 
     synchronized void setErrorCode(int code) {
+        setErrorCode(code, null);
+    }
+
+    synchronized void setErrorCode(int code, Throwable cause) {
         jciErrorCode = code;
+        this.cause = cause;
         if (code != UErrorCode.ER_NO_ERROR) {
             errorMessage = UErrorCode.codeToMessage(code);
         }
@@ -132,6 +140,11 @@ public class UError {
 
     void clear() {
         jciErrorCode = UErrorCode.ER_NO_ERROR;
+        cause = null;
+    }
+
+    public Throwable getCause() {
+        return cause;
     }
 
     public void setStackTrace(StackTraceElement[] stackTrace) {

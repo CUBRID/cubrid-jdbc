@@ -278,7 +278,7 @@ public final class UStream {
                 }
             } catch (IOException e) {
                 conn.logException(e);
-                conn.errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                conn.errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
                 startOverAfterLostReply();
             } catch (Exception e) {
                 conn.logException(e);

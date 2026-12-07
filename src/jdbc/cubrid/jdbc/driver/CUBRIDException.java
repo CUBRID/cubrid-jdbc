@@ -46,6 +46,10 @@ public class CUBRIDException extends SQLException {
     public CUBRIDException(UError error) {
         this(error.getErrorMsg(true), error.getJdbcErrorCode());
         error.changeStackTrace(this);
+        Throwable cause = error.getCause();
+        if (cause != null) {
+            initCause(cause);
+        }
     }
 
     public CUBRIDException(UError error, Throwable t) {

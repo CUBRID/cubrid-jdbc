@@ -36,12 +36,15 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+import cubrid.jdbc.jci.CUBRIDCommandType;
 import cubrid.jdbc.jci.StreamSocket;
 import cubrid.jdbc.jci.UConnection;
 import cubrid.jdbc.jci.UErrorCode;
 import java.io.IOException;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
+import java.nio.ByteBuffer;
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import org.junit.Test;
 
@@ -90,6 +93,31 @@ public final class CommunicationErrorCauseTest {
         }
     }
 
+    /**
+     * The first statement of a transaction runs again on a new connection when the old one breaks.
+     * When reconnecting fails too, that failure is the cause.
+     */
+    @Test
+    public void aReconnectThatFailsBeforeRunningAgainIsTheCause() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        CUBRIDConnection conn = new CUBRIDConnection(socket, "jdbc:cubrid:stream", "dba");
+        conn.setAutoCommit(false);
+        socket.reportOutOfTransaction(0);
+        socket.replyNext(preparedUpdate());
+        PreparedStatement update = conn.prepareStatement("UPDATE t SET a = 1");
+        SocketException reconnectFailure = new SocketException("Connection reset");
+        socket.failNextReply(new SocketException("Connection reset"));
+        socket.failReconnect(reconnectFailure);
+
+        try {
+            update.executeUpdate();
+            fail("the connection broke and so did the reconnect");
+        } catch (SQLException expected) {
+            assertEquals(UErrorCode.ER_COMMUNICATION, expected.getErrorCode());
+            assertSame(reconnectFailure, expected.getCause());
+        }
+    }
+
     @Test
     public void aServerErrorLeavesTheCauseToTheApplication() throws Exception {
         StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
@@ -106,5 +134,16 @@ public final class CommunicationErrorCauseTest {
             expected.initCause(appCause);
             assertSame(appCause, expected.getCause());
         }
+    }
+
+    /** The PREPARE reply for an UPDATE with no parameters: no result cache, no columns. */
+    private static byte[] preparedUpdate() {
+        return ByteBuffer.allocate(14)
+                .putInt(-1)
+                .put(CUBRIDCommandType.CUBRID_STMT_UPDATE)
+                .putInt(0)
+                .put((byte) 0)
+                .putInt(0)
+                .array();
     }
 }

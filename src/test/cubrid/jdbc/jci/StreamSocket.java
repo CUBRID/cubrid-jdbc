@@ -56,6 +56,8 @@ public final class StreamSocket extends UConnection {
 
     private boolean autoCommit = true;
 
+    private IOException reconnectFailure;
+
     /**
      * @param protocolVersion the protocol version the CAS reported at connect
      * @param additionalFlags the additional-flag byte of the CAS's last reply
@@ -69,6 +71,7 @@ public final class StreamSocket extends UConnection {
         output = new DataOutputStream(sent);
         outBuffer = new UOutputBuffer(this);
         deferred_close_handle = new Vector<Integer>();
+        pooled_ustmts = new Vector<UStatement>();
         report(additionalFlags);
     }
 
@@ -166,6 +169,11 @@ public final class StreamSocket extends UConnection {
         return needReconnection;
     }
 
+    /** Reconnecting fails with this exception, as when the new CAS breaks the connection. */
+    public void failReconnect(final IOException failure) {
+        reconnectFailure = failure;
+    }
+
     /** Every request sent so far, as it went on the wire. */
     public byte[] sent() {
         return sent.toByteArray();
@@ -180,7 +188,11 @@ public final class StreamSocket extends UConnection {
     }
 
     @Override
-    protected void checkReconnect() {}
+    protected void checkReconnect() throws IOException {
+        if (needReconnection && reconnectFailure != null) {
+            throw reconnectFailure;
+        }
+    }
 
     /** The broker reports the CAS alive. */
     @Override

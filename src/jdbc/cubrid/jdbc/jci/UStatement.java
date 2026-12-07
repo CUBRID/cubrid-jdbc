@@ -1040,8 +1040,17 @@ public class UStatement implements AutoCloseable {
                             ? UErrorCode.DBMS_ERROR_INDICATOR
                             : UErrorCode.CAS_ERROR_INDICATOR;
 
-            throw new UJciException(
-                    err.getErrorCode(), indicator, err.getJdbcErrorCode(), err.getErrorMsg(false));
+            UJciException e =
+                    new UJciException(
+                            err.getErrorCode(),
+                            indicator,
+                            err.getJdbcErrorCode(),
+                            err.getErrorMsg(false));
+            Throwable cause = err.getCause();
+            if (cause != null) {
+                e.initCause(cause);
+            }
+            throw e;
         }
 
         relatedConnection.pooled_ustmts.remove(tmp);

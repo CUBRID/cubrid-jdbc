@@ -100,7 +100,7 @@ public class UJciException extends Exception {
         } else if (detail != null) {
             error.setErrorMessage(jciErrCode, " " + detail);
         } else {
-            error.setErrorCode(jciErrCode);
+            error.setErrorCode(jciErrCode, getCause());
         }
     }
 

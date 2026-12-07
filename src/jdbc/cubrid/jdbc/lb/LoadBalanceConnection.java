@@ -1238,9 +1238,9 @@ public class LoadBalanceConnection extends CUBRIDConnection {
      * Runs a write-endpoint command through the failover handler.
      *
      * <p>{@link #getPhysicalConnForCmd} resolves a leg but never recovers one, so commands that go
-     * straight to it - {@code prepareCall}, the LOB trio, {@code createBlob}/{@code createClob} -
-     * failed outright when the write broker was down, even though the session could have rebound to
-     * a surviving one. Routing them here rebinds the leg on a broker failure.
+     * straight to it - {@code prepareCall} and the LOB trio - failed outright when the write broker
+     * was down, even though the session could have rebound to a surviving one. Routing them here
+     * rebinds the leg on a broker failure.
      *
      * <p>It does not re-run the command ({@code retrySafe} is false), because the server may
      * already have applied the work before the connection dropped, and a {@code CALL} is not
@@ -2383,28 +2383,13 @@ public class LoadBalanceConnection extends CUBRIDConnection {
         throw LbExceptions.featureNotSupported();
     }
 
+    // Core's: the LOB belongs to this connection, so its requests follow the write leg (r9 m15).
     public Clob createClob() throws SQLException {
-        checkClosed();
-
-        return runRwCommand(
-                "createClob",
-                new SqlExecution<Clob>() {
-                    public Clob run() throws SQLException {
-                        return getPhysicalConnForCmd(SessionLeg.RW).createClob();
-                    }
-                });
+        return super.createClob();
     }
 
     public Blob createBlob() throws SQLException {
-        checkClosed();
-
-        return runRwCommand(
-                "createBlob",
-                new SqlExecution<Blob>() {
-                    public Blob run() throws SQLException {
-                        return getPhysicalConnForCmd(SessionLeg.RW).createBlob();
-                    }
-                });
+        return super.createBlob();
     }
 
     public synchronized byte[] lobNew(final int lobType) throws SQLException {

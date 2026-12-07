@@ -46,7 +46,9 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.sql.Blob;
 import java.sql.CallableStatement;
+import java.sql.Clob;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -1359,6 +1361,47 @@ public class LbKitTest {
         conn.rollback();
 
         assertEquals(Arrays.asList(kit.rw(1) + " [1]"), callsRun("CALL q(?)"));
+    }
+
+    /**
+     * r9 m15: a Blob or Clob from createBlob()/createClob() belongs to the connection, as core's
+     * does, so once the write leg is replaced it is read and written on the next one, as core's is
+     * after its reconnect.
+     */
+    @Test
+    public void aLobCreatedBeforeTheWriteLegChangedIsUsedOnTheNextOne() throws Exception {
+        final LoadBalanceConnection conn = kit.open("readWeight=slave:1");
+        final Blob blob = conn.createBlob();
+        final Clob clob = conn.createClob();
+        blob.setBytes(1, new byte[] {1, 2, 3});
+        clob.setString(1, "abc");
+        conn.createStatement().executeUpdate("UPDATE t SET a = 1"); // commits the LOBs' transaction
+        kit.server.fault(kit.rw(1), KitServer.Fault.REFUSE);
+        conn.createStatement().executeUpdate("UPDATE t SET a = 2"); // on node 2
+        final int before = kit.server.requests().size();
+
+        blob.getBytes(1, 3);
+        blob.setBytes(4, new byte[] {4});
+        clob.getSubString(1, 3);
+        clob.setString(4, "d");
+        conn.createBlob();
+
+        final List<String> lob = new ArrayList<String>();
+        for (KitServer.Request r :
+                kit.server.requests().subList(before, kit.server.requests().size())) {
+            if (r.what.startsWith("LOB_")) {
+                lob.add(r.endpoint + " " + r.what + (r.code == 0 ? "" : " -> " + r.code));
+            }
+        }
+        final String rw2 = kit.rw(2) + " ";
+        assertEquals(
+                Arrays.asList(
+                        rw2 + "LOB_READ",
+                        rw2 + "LOB_WRITE",
+                        rw2 + "LOB_READ",
+                        rw2 + "LOB_WRITE",
+                        rw2 + "LOB_NEW"),
+                lob);
     }
 
     /** Where {@code sql} ran as a CALL, with the values bound, in order. */

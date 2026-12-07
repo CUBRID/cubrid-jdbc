@@ -31,7 +31,6 @@
 package cubrid.jdbc.lb;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -55,58 +54,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.Test;
 
 public final class LoadBalanceConnectionLobDelegationTest {
-
-    @Test
-    public void assertCreateBlobAndCreateClobDelegateToMasterPhysical() throws Exception {
-        LoadBalanceConnection connection = createBoundConnection();
-        AtomicInteger masterCreateBlobCalls = new AtomicInteger();
-        AtomicInteger readOnlyCreateBlobCalls = new AtomicInteger();
-        AtomicInteger masterCreateClobCalls = new AtomicInteger();
-        AtomicInteger readOnlyCreateClobCalls = new AtomicInteger();
-        AtomicInteger masterCreateNClobCalls = new AtomicInteger();
-        AtomicInteger readOnlyCreateNClobCalls = new AtomicInteger();
-        AtomicInteger masterCreateSQLXMLCalls = new AtomicInteger();
-        AtomicInteger readOnlyCreateSQLXMLCalls = new AtomicInteger();
-        Blob expectedBlob = newBlobProxy();
-        Clob expectedClob = newClobProxy();
-        NClob masterNClob = newNClobProxy();
-        SQLXML masterSqlxml = newSQLXMLProxy();
-        Blob readOnlyBlob = newBlobProxy();
-        Clob readOnlyClob = newClobProxy();
-        NClob readOnlyNClob = newNClobProxy();
-        SQLXML readOnlySqlxml = newSQLXMLProxy();
-        Connection masterConnection =
-                newConnectionProxy(
-                        expectedBlob,
-                        expectedClob,
-                        masterNClob,
-                        masterSqlxml,
-                        masterCreateBlobCalls,
-                        masterCreateClobCalls,
-                        masterCreateNClobCalls,
-                        masterCreateSQLXMLCalls);
-        Connection readOnlyConnection =
-                newConnectionProxy(
-                        readOnlyBlob,
-                        readOnlyClob,
-                        readOnlyNClob,
-                        readOnlySqlxml,
-                        readOnlyCreateBlobCalls,
-                        readOnlyCreateClobCalls,
-                        readOnlyCreateNClobCalls,
-                        readOnlyCreateSQLXMLCalls);
-        bindPhysicalConnections(connection, masterConnection, readOnlyConnection);
-
-        Blob actualBlob = connection.createBlob();
-        Clob actualClob = connection.createClob();
-
-        assertSame(expectedBlob, actualBlob);
-        assertSame(expectedClob, actualClob);
-        assertEquals(1, masterCreateBlobCalls.get());
-        assertEquals(1, masterCreateClobCalls.get());
-        assertEquals(0, readOnlyCreateBlobCalls.get());
-        assertEquals(0, readOnlyCreateClobCalls.get());
-    }
 
     @Test
     public void assertAdvancedTypeApisFollowDocumentedContract() throws Exception {

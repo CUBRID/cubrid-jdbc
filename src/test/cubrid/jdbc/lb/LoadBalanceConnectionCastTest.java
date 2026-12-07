@@ -257,9 +257,9 @@ public final class LoadBalanceConnectionCastTest {
      * as a NullPointerException in the field.
      *
      * <p>The stream calls ({@code streamInit}, {@code streamData}, {@code streamEnd}, {@code
-     * streamAbort}) are called only by driver-internal code: the COPY loader, which this connection
-     * refuses, and the LOB upload, on the physical connection {@code createClob()} and {@code
-     * createBlob()} hand out, which is the write leg's here.
+     * streamAbort}) are called only by the COPY loader, which this connection refuses. A LOB,
+     * created or fetched, belongs to this object (r9 m15), so LOB code that called them would reach
+     * the null {@code u_con}.
      */
     @Test
     public void packagePrivateMembersAreTheKnownUnreachableSet() {

@@ -363,4 +363,53 @@ public class KitUConnection extends UConnection {
     public synchronized void savepoint(final byte mode, final String name) {
         send("SAVEPOINT " + mode + " " + name);
     }
+
+    /** A LOB request is one kit request; the CAS keeps its transaction open, in autocommit too. */
+    @Override
+    public synchronized byte[] lobNew(final int lobType) {
+        if (closedForLob() || send("LOB_NEW") != 0) {
+            return null;
+        }
+        active = true;
+        final byte[] locator = "kitlob\0".getBytes();
+        return java.nio.ByteBuffer.allocate(16 + locator.length)
+                .putInt(lobType)
+                .putLong(0L)
+                .putInt(locator.length)
+                .put(locator)
+                .array();
+    }
+
+    @Override
+    public synchronized int lobWrite(
+            final byte[] handle,
+            final long offset,
+            final byte[] buf,
+            final int start,
+            final int len) {
+        return closedForLob() || send("LOB_WRITE") != 0 ? -1 : len;
+    }
+
+    @Override
+    public synchronized int lobRead(
+            final byte[] handle,
+            final long offset,
+            final byte[] buf,
+            final int start,
+            final int len) {
+        if (closedForLob() || send("LOB_READ") != 0) {
+            return -1;
+        }
+        final long size = java.nio.ByteBuffer.wrap(handle, 4, 8).getLong(); // core keeps it there
+        return (int) Math.max(0L, Math.min(len, size - offset));
+    }
+
+    private boolean closedForLob() {
+        if (!isClosed) {
+            return false;
+        }
+        errorHandler = new UError(this);
+        errorHandler.setErrorCode(UErrorCode.ER_IS_CLOSED);
+        return true;
+    }
 }

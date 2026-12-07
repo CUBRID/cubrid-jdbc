@@ -33,6 +33,7 @@ package cubrid.jdbc.lb.sql;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Set;
 
@@ -61,23 +62,58 @@ public final class IntoVariables {
      * variable.
      *
      * @param sql the statement text as the application sent it
+     * @param allStatements whether the call runs every statement, as {@code execute} does, or the
+     *     first only
      * @return upper-cased names without a leading {@code :}; empty when there are none
      */
-    public static Set<String> assignedBy(final String sql) {
+    public static Set<String> assignedBy(final String sql, final boolean allStatements) {
+        final Set<String> read = assignedByReading(sql, allStatements);
+        if (sql == null || sql.indexOf('\\') < 0) {
+            return read;
+        }
+        // As the classifier reads it: no_backslash_escapes is the server's, so both ways.
+        final String escaped = SqlLexer.withBackslashEscapes(sql);
+        if (escaped == null || escaped.equals(sql)) {
+            return read;
+        }
+        final Set<String> both = new LinkedHashSet<String>(read);
+        both.addAll(assignedByReading(escaped, allStatements));
+        return both;
+    }
+
+    private static Set<String> assignedByReading(final String sql, final boolean allStatements) {
         if (sql == null) {
             return Collections.emptySet();
         }
 
         Set<String> names = null;
-        final int len = sql.length();
+        int start = 0;
+        while (start <= sql.length()) {
+            final int end = SqlLexer.statementEnd(sql, start);
+            names = assignedIn(sql, start, end, names);
+            if (!allStatements && SqlLexer.skipWhitespaceAndComments(sql, start) < end) {
+                break;
+            }
+            start = end + 1;
+        }
+        return names == null ? Collections.<String>emptySet() : names;
+    }
+
+    /**
+     * {@code found} with what the statement {@code [start, stop)} assigns added. A routine being
+     * created starts with CREATE, so nothing its body holds is read as assigned.
+     */
+    private static Set<String> assignedIn(
+            final String sql, final int start, final int stop, final Set<String> found) {
+        Set<String> names = found;
         int depth = 0;
         int words = 0;
         boolean assigning = false;
         boolean insert = false;
         // 0: not in a list, 1: a name is expected (after INTO/TO or ','), 2: after a name
         int list = 0;
-        int i = 0;
-        while (i < len) {
+        int i = start;
+        while (i < stop) {
             final char c = sql.charAt(i);
             final int after = SqlLexer.skipCommentOrQuoted(sql, i);
             if (after != i) {
@@ -111,13 +147,7 @@ public final class IntoVariables {
                 continue;
             }
 
-            if (c == ';') {
-                depth = 0;
-                words = 0;
-                assigning = false;
-                insert = false;
-                list = 0;
-            } else if (c == '(') {
+            if (c == '(') {
                 depth++;
                 list = 0;
             } else if (c == ')') {
@@ -131,29 +161,61 @@ public final class IntoVariables {
             i++;
         }
 
-        return names == null ? Collections.<String>emptySet() : names;
+        return names;
     }
 
     /**
      * Names {@code DROP VARIABLE v[, ...]} removes. {@code DEALLOCATE/DROP VARIABLE @v} drops a
-     * session variable, a namespace an {@code INTO/TO} clause never writes, so it names none.
+     * session variable, a namespace an {@code INTO/TO} clause never writes, so it names none. A
+     * dropped name's reads leave RW, so only a drop both readings of a backslash find counts.
      *
      * @param sql the statement text as the application sent it
+     * @param allStatements whether the call runs every statement, as {@code execute} does, or the
+     *     first only
      * @return upper-cased names; empty for any other statement
      */
-    public static Set<String> droppedBy(final String sql) {
+    public static Set<String> droppedBy(final String sql, final boolean allStatements) {
+        final Set<String> read = droppedByReading(sql, allStatements);
+        if (read.isEmpty() || sql.indexOf('\\') < 0) {
+            return read;
+        }
+        final String escaped = SqlLexer.withBackslashEscapes(sql);
+        if (escaped == null || escaped.equals(sql)) {
+            return read;
+        }
+        final Set<String> both = new LinkedHashSet<String>(read);
+        both.retainAll(droppedByReading(escaped, allStatements));
+        return both;
+    }
+
+    private static Set<String> droppedByReading(final String sql, final boolean allStatements) {
         if (sql == null) {
             return Collections.emptySet();
         }
 
         Set<String> names = null;
-        final int len = sql.length();
+        int start = 0;
+        while (start <= sql.length()) {
+            final int end = SqlLexer.statementEnd(sql, start);
+            names = droppedIn(sql, start, end, names);
+            if (!allStatements && SqlLexer.skipWhitespaceAndComments(sql, start) < end) {
+                break;
+            }
+            start = end + 1;
+        }
+        return names == null ? Collections.<String>emptySet() : names;
+    }
+
+    /** {@code found} with what the statement {@code [start, stop)} drops added. */
+    private static Set<String> droppedIn(
+            final String sql, final int start, final int stop, final Set<String> found) {
+        Set<String> names = found;
         String first = null;
         int words = 0;
         boolean drop = false;
         boolean sessionVariable = false;
-        int i = 0;
-        while (i < len) {
+        int i = start;
+        while (i < stop) {
             final char c = sql.charAt(i);
             final int after = SqlLexer.skipCommentOrQuoted(sql, i);
             if (after != i) {
@@ -184,22 +246,50 @@ public final class IntoVariables {
                 continue;
             }
 
-            if (c == ';') {
-                first = null;
-                words = 0;
-                drop = false;
-            } else if (c == '@') {
+            if (c == '@') {
                 sessionVariable = true;
             }
             i++;
         }
 
-        return names == null ? Collections.<String>emptySet() : names;
+        return names;
+    }
+
+    /**
+     * Names a string that failed may still have assigned: CUBRID keeps what its statements before
+     * the failing one did, and which of them ran is not known. One statement that failed assigned
+     * nothing, as does a call that runs only the first statement.
+     *
+     * @param sql the statement text as the application sent it
+     * @param allStatements whether the call runs every statement, as {@code execute} does, or the
+     *     first only
+     * @return upper-cased names; empty for a single statement
+     */
+    public static Set<String> assignedIfFailed(final String sql, final boolean allStatements) {
+        return allStatements && sql != null && severalStatements(sql)
+                ? assignedBy(sql, true)
+                : Collections.<String>emptySet();
+    }
+
+    /** Whether {@code sql} holds more than one statement. */
+    private static boolean severalStatements(final String sql) {
+        final int len = sql.length();
+        int statements = 0;
+        int i = 0;
+        while (i < len) {
+            i = SqlLexer.skipWhitespaceAndComments(sql, i);
+            if (i < len && sql.charAt(i) != ';' && ++statements > 1) {
+                return true;
+            }
+            i = SqlLexer.statementEnd(sql, i) + 1;
+        }
+        return false;
     }
 
     /**
      * Whether {@code sql} names one of {@code upperNames} as an identifier. Literals and comments
-     * do not count, nor does a name after {@code .}, which is a column of a table.
+     * do not count, nor does a name after {@code .}, which is a column of a table. A reference
+     * keeps the read on RW, so one either reading of a backslash finds counts (r9 m2).
      *
      * @param sql the statement text
      * @param upperNames upper-cased variable names
@@ -209,7 +299,19 @@ public final class IntoVariables {
         if (sql == null || upperNames.isEmpty()) {
             return false;
         }
+        if (isReferencedInReading(sql, upperNames)) {
+            return true;
+        }
+        if (sql.indexOf('\\') < 0) {
+            return false;
+        }
+        final String escaped = SqlLexer.withBackslashEscapes(sql);
+        return escaped != null
+                && !escaped.equals(sql)
+                && isReferencedInReading(escaped, upperNames);
+    }
 
+    private static boolean isReferencedInReading(final String sql, final Set<String> upperNames) {
         final int len = sql.length();
         boolean afterDot = false;
         int i = 0;

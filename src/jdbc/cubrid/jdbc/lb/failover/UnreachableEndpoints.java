@@ -30,10 +30,11 @@
 
 package cubrid.jdbc.lb.failover;
 
+import cubrid.jdbc.driver.ConnectionProperties;
 import cubrid.jdbc.jci.UErrorCode;
 import cubrid.jdbc.jci.UUnreachableHostList;
 import cubrid.jdbc.lb.config.Endpoint;
-import cubrid.jdbc.lb.config.EndpointTopology;
+import cubrid.jdbc.lb.config.JdbcPhyConnSpec;
 import cubrid.jdbc.lb.log.LbLog;
 import cubrid.jdbc.lb.log.LbLogDedup;
 import java.io.IOException;
@@ -42,19 +43,20 @@ import java.sql.SQLException;
 import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.Deque;
-import java.util.HashSet;
 import java.util.IdentityHashMap;
-import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Logger;
 
 /**
  * Reads and updates the JVM-wide JCI {@link UUnreachableHostList} for LB broker candidates.
  *
  * <p>LB physical URLs omit {@code altHosts}, so Core does not populate the shared list; {@link
- * #markUnreachable(Endpoint, SQLException)} records connect failures using the same errno set as
- * {@code UClientSideConnection} altHosts reconnect, plus the HA handshake rejections listed on
- * {@code isHandshakeRejection}.
+ * #markUnreachable(Endpoint, SQLException)} records connect failures there using the same errno set
+ * as {@code UClientSideConnection} altHosts reconnect. The HA handshake rejections listed on {@code
+ * isHandshakeRejection} come from a broker that is up and refused one database: they are kept
+ * apart, by endpoint and database, so core's reconnect and the other databases on that broker do
+ * not skip it (r7 m9).
  */
 public final class UnreachableEndpoints {
 
@@ -78,25 +80,45 @@ public final class UnreachableEndpoints {
 
     private static final Logger LOGGER = Logger.getLogger(UnreachableEndpoints.class.getName());
 
-    private final UUnreachableHostList unreachableHostList;
+    // The endpoints that refused a database at the handshake, as "host:port/database". Cleared as
+    // the list is, by a dial that gets through; core's health check does not read it.
+    private static final Set<String> REFUSED =
+            Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
 
-    public UnreachableEndpoints() {
-        this(UUnreachableHostList.getInstance());
+    private final UUnreachableHostList unreachableHostList;
+    private final String database;
+
+    /** @param database the database the sessions this filter serves connect to */
+    public UnreachableEndpoints(final String database) {
+        this(UUnreachableHostList.getInstance(), database);
     }
 
-    UnreachableEndpoints(final UUnreachableHostList unreachableHostList) {
+    UnreachableEndpoints(final UUnreachableHostList unreachableHostList, final String database) {
         if (unreachableHostList == null) {
             throw new IllegalArgumentException("unreachableHostList must not be null");
         }
         this.unreachableHostList = unreachableHostList;
+        this.database = database;
     }
 
-    boolean isUnreachable(final Endpoint endpoint) {
+    private String refusedKey(final String endpointId) {
+        return endpointId + "/" + database;
+    }
+
+    /**
+     * Whether {@code endpoint} is on the JVM-wide unreachable list, or refused this database, so a
+     * dial to it needs the probe.
+     *
+     * @param endpoint the endpoint to check; may be {@code null}
+     * @return whether it is listed
+     */
+    public boolean isUnreachable(final Endpoint endpoint) {
         if (endpoint == null) {
             return false;
         }
 
-        return unreachableHostList.contains(endpoint.getId());
+        return unreachableHostList.contains(endpoint.getId())
+                || REFUSED.contains(refusedKey(endpoint.getId()));
     }
 
     /**
@@ -112,7 +134,15 @@ public final class UnreachableEndpoints {
             return false;
         }
 
-        return UUnreachableHostList.getInstance().contains(endpointId);
+        if (UUnreachableHostList.getInstance().contains(endpointId)) {
+            return true;
+        }
+        for (String refused : REFUSED) {
+            if (refused.startsWith(endpointId + "/")) {
+                return true; // for some database
+            }
+        }
+        return false;
     }
 
     public static boolean shouldMarkUnreachable(final SQLException ex) {
@@ -129,8 +159,9 @@ public final class UnreachableEndpoints {
     }
 
     /**
-     * Whether {@code ex} is a timeout: the statement ran out of time, which says nothing about the
-     * broker. A failed connect never looks like this - the core reports it as ER_CONNECTION.
+     * Whether {@code ex} is a timeout: on an open connection the statement ran out of time, which
+     * says nothing about the broker. A dial that times out reports ER_TIMEOUT too (a leg's URL has
+     * no altHosts), so the dial paths judge it by {@link #shouldMarkUnreachable} instead.
      *
      * @param ex the failure to classify
      * @return whether a timeout appears anywhere in the chain
@@ -193,7 +224,8 @@ public final class UnreachableEndpoints {
 
     /**
      * Adds {@code endpoint} to the JVM-wide unreachable set when {@code cause} says it is down, and
-     * records the entry the first time it happens.
+     * records the entry the first time it happens. A handshake rejection is kept for this database
+     * only: the broker answered.
      *
      * <p>Membership is why an endpoint is skipped while candidates are tried, so without that
      * record a failover that passes over a node looks arbitrary - the node may have been marked by
@@ -203,26 +235,77 @@ public final class UnreachableEndpoints {
      *
      * @param endpoint the endpoint to mark, ignored when {@code null}
      * @param cause the failure that decides whether the endpoint counts as down
+     * @return whether it went on core's list, whose health check then needs to know how to connect
      */
-    public void markUnreachable(final Endpoint endpoint, final SQLException cause) {
+    public boolean markUnreachable(final Endpoint endpoint, final SQLException cause) {
         if (endpoint == null || !shouldMarkUnreachable(cause)) {
-            return;
+            return false;
         }
 
         final String id = endpoint.getId();
-        final boolean wasReachable = !unreachableHostList.contains(id);
-        unreachableHostList.add(id);
+        final boolean wasReachable = !isUnreachable(endpoint);
+        final boolean refused = !isConnectionFailure(cause);
+        if (refused) {
+            REFUSED.add(refusedKey(id));
+        } else {
+            unreachableHostList.add(id);
+        }
 
         if (wasReachable) {
+            final String what = refused ? id + " (database " + database + ")" : id;
             LbLogDedup.info(
                     LOGGER,
                     null,
-                    "UNREACHABLE|in|" + id,
+                    "UNREACHABLE|in|" + what,
                     "LB UNREACHABLE: "
-                            + id
+                            + what
                             + " entered the unreachable set -- candidate selection"
                             + " will skip it until it is probed back | cause: "
                             + LbLog.cause(cause));
+        }
+        return !refused;
+    }
+
+    /**
+     * A failure core's altHosts reconnect lists the host for and moves on: the broker cannot be
+     * reached. Core stops at any other failure and reports it.
+     *
+     * @param ex the failure
+     * @return whether it is one
+     */
+    public static boolean isConnectionFailure(final SQLException ex) {
+        return anyInChain(
+                ex,
+                new ChainTest() {
+                    public boolean matches(final Throwable t) {
+                        return t instanceof IOException
+                                || (t instanceof SQLException
+                                        && isCoreUnreachableErrorCode(
+                                                ((SQLException) t).getErrorCode()));
+                    }
+                });
+    }
+
+    /**
+     * Tells core's health check, which takes a host off the list once it answers, how the legs of
+     * the session that listed one connect. Core tells it at its altHosts reconnect, which a leg
+     * never takes; untold it connects in plain, and a TLS-only broker that is back refuses that
+     * every time. The check is JVM-wide and keeps what it was told last, as with core.
+     *
+     * @param leg the connection spec of the leg whose connect failed
+     */
+    public void healthCheckConnectsAs(final JdbcPhyConnSpec leg) {
+        try {
+            final ConnectionProperties properties = new ConnectionProperties();
+            final String url = leg.getJdbcUrl();
+            final int options = url.indexOf('?');
+            if (options >= 0) {
+                properties.setProperties(url.substring(options));
+            }
+            properties.setProperties(leg.getConnectionProperties());
+            unreachableHostList.setSslConfig(properties.getSslMode(), properties.getTrustStore());
+        } catch (SQLException unreadable) {
+            // Settings no leg connects with: the connect reports them. The check stays as it was.
         }
     }
 
@@ -238,8 +321,9 @@ public final class UnreachableEndpoints {
         }
 
         final String id = endpoint.getId();
-        final boolean wasUnreachable = unreachableHostList.contains(id);
+        final boolean wasUnreachable = isUnreachable(endpoint);
         unreachableHostList.remove(id);
+        REFUSED.remove(refusedKey(id));
 
         if (wasUnreachable) {
             LbLogDedup.info(
@@ -250,18 +334,6 @@ public final class UnreachableEndpoints {
                             + id
                             + " left the unreachable set -- it is a candidate again");
         }
-    }
-
-    public Set<String> collectUnreachableEndpointIds(final EndpointTopology topology) {
-        Set<String> exclude = new HashSet<String>();
-        if (topology == null) {
-            return exclude;
-        }
-
-        collectFromList(topology.getRwEndpoints(), exclude);
-        collectFromList(topology.getRoEndpoints(), exclude);
-        collectFromList(topology.getReplEndpoints(), exclude);
-        return exclude;
     }
 
     /**
@@ -302,6 +374,11 @@ public final class UnreachableEndpoints {
     }
 
     private static boolean isUnreachableErrorCode(final int errorCode) {
+        return isCoreUnreachableErrorCode(errorCode) || isHandshakeRejection(errorCode);
+    }
+
+    /** The errno set {@code UClientSideConnection} lists an altHosts host for. */
+    private static boolean isCoreUnreachableErrorCode(final int errorCode) {
         switch (errorCode) {
             case UErrorCode.ER_COMMUNICATION:
             case UErrorCode.ER_CONNECTION:
@@ -309,20 +386,7 @@ public final class UnreachableEndpoints {
             case UErrorCode.CAS_ER_FREE_SERVER:
                 return true;
             default:
-                return isHandshakeRejection(errorCode);
-        }
-    }
-
-    private void collectFromList(final List<Endpoint> endpoints, final Set<String> exclude) {
-        if (endpoints == null) {
-            return;
-        }
-
-        for (int i = 0; i < endpoints.size(); i++) {
-            Endpoint endpoint = endpoints.get(i);
-            if (isUnreachable(endpoint)) {
-                exclude.add(endpoint.getId());
-            }
+                return false;
         }
     }
 }

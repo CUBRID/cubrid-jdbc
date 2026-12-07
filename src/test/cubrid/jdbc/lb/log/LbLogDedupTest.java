@@ -33,8 +33,10 @@ package cubrid.jdbc.lb.log;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
+import cubrid.jdbc.lb.LbTestReflection;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.logging.Handler;
 import java.util.logging.Level;
@@ -63,7 +65,7 @@ public class LbLogDedupTest {
 
     @Before
     public void setUp() {
-        LbLogDedup.resetForTests();
+        LogTestAccess.resetDedup();
         logger = Logger.getLogger("cubrid.jdbc.lb.LbLogDedupTest");
         logger.setUseParentHandlers(false);
         logger.setLevel(Level.ALL);
@@ -75,7 +77,7 @@ public class LbLogDedupTest {
     public void tearDown() {
         logger.removeHandler(captured);
         logger.setUseParentHandlers(true);
-        LbLogDedup.resetForTests();
+        LogTestAccess.resetDedup();
     }
 
     @Test
@@ -96,8 +98,12 @@ public class LbLogDedupTest {
         assertEquals(3, captured.messages.size());
     }
 
+    /**
+     * r5 m13: what a window held back is reported as that window's, on its own line, before the
+     * next occurrence; the next occurrence, which may come hours later, carries no tally.
+     */
     @Test
-    public void theNextOccurrenceAfterTheWindowReportsWhatWasHeldBack()
+    public void theNextOccurrenceAfterTheWindowFollowsTheTallyOfThatWindow()
             throws InterruptedException {
         long window = 5L;
 
@@ -108,10 +114,72 @@ public class LbLogDedupTest {
         Thread.sleep(window * 2L);
         LbLogDedup.warn(logger, null, KEY, MESSAGE, window);
 
-        assertEquals(2, captured.messages.size());
+        assertEquals(3, captured.messages.size());
         assertTrue(
-                "the tally travels with the next admitted record: " + captured.messages.get(1),
-                captured.messages.get(1).indexOf("(+9 more in the previous") >= 0);
+                captured.messages.get(1),
+                captured.messages.get(1).startsWith("LB SUPPRESSED: 9 further occurrence(s)"));
+        assertEquals(MESSAGE, captured.messages.get(2));
+    }
+
+    /**
+     * r5 m10: keys that carry a statement shape can fill the map. Reaching the cap writes what is
+     * held back before the map is emptied.
+     */
+    @Test
+    public void reachingTheKeyCapWritesWhatWasHeldBack() {
+        LbLogDedup.warn(logger, null, KEY, MESSAGE);
+        LbLogDedup.warn(logger, null, KEY, MESSAGE);
+        final int cap = ((Integer) LbTestReflection.staticField(LbLogDedup.class, "MAX_KEYS"));
+        for (int i = 0; i < cap; i++) {
+            LbLogDedup.warn(logger, null, "RO REJECTED|-181|SELECT c" + i, "LB RO REJECTED " + i);
+        }
+
+        int summaries = 0;
+        for (String m : captured.messages) {
+            if (m.startsWith("LB SUPPRESSED: 1 further occurrence(s) of [" + KEY + "]")) {
+                summaries++;
+            }
+        }
+        assertEquals("summaries of the held-back burst", 1, summaries);
+    }
+
+    /**
+     * r6 m8: a window that is over is reported at the next record of any key, not only at the next
+     * occurrence of its own key, which may never come; the key then leaves the map.
+     */
+    @Test
+    public void aWindowThatIsOverIsReportedAtTheNextRecordOfAnyKey() throws InterruptedException {
+        final long window = 100L;
+        for (int i = 0; i < 10; i++) {
+            LbLogDedup.warn(logger, null, KEY, MESSAGE, window);
+        }
+        Thread.sleep(window * 2L + 50L);
+        LbLogDedup.warn(logger, null, "FAILBACK|RO|b|a", "LB FAILBACK [RO] b -> a", window);
+
+        assertEquals(captured.messages.toString(), 3, captured.messages.size());
+        assertTrue(
+                captured.messages.get(1),
+                captured.messages
+                        .get(1)
+                        .startsWith("LB SUPPRESSED: 9 further occurrence(s) of [" + KEY + "]"));
+        assertEquals("LB FAILBACK [RO] b -> a", captured.messages.get(2));
+        assertEquals(Collections.singleton("FAILBACK|RO|b|a"), LogTestAccess.dedupKeys());
+    }
+
+    /**
+     * r6 m8: the map holds a key only while its window is open, so the cap bounds the keys of one
+     * window, not every key since the JVM started, and each key of a window is collapsed.
+     */
+    @Test
+    public void everyKeyOfOneWindowIsCollapsed() {
+        for (int round = 0; round < 3; round++) {
+            for (int i = 0; i < 300; i++) {
+                LbLogDedup.warn(
+                        logger, null, "RO REJECTED|-181|SELECT c" + i, "LB RO REJECTED " + i);
+            }
+        }
+
+        assertEquals(300, captured.messages.size());
     }
 
     @Test
@@ -146,6 +214,32 @@ public class LbLogDedupTest {
                 "SQLState=null errorCode=-21019 msg="
                         + "Cannot communicate with the broker or received invalid packet",
                 rendered);
+    }
+
+    /** A server message quotes the statement, values included; the driver's and CAS's do not. */
+    @Test
+    public void aServerErrorIsQuotedByItsCodeAlone() {
+        SQLException syntax =
+                new SQLException(
+                        "Syntax: before '  FROMM t WHERE ssn = '860101-1234567''", null, -493);
+        SQLException cas = new SQLException("Communication error", null, -10003);
+
+        assertEquals("SQLState=null errorCode=-493", LbLog.cause(syntax));
+        assertEquals("SQLState=null errorCode=-10003 msg=Communication error", LbLog.cause(cas));
+    }
+
+    /** Under lbLogSql=raw the statement is in the log as issued, so its error's message is too. */
+    @Test
+    public void aServerErrorKeepsItsMessageWhereStatementsAreLoggedRaw() {
+        SQLException syntax =
+                new SQLException(
+                        "Syntax: before '  FROMM t WHERE ssn = '860101-1234567''", null, -493);
+
+        assertEquals(
+                "SQLState=null errorCode=-493 msg=Syntax: before '  FROMM t WHERE ssn ="
+                        + " '860101-1234567''",
+                LbLog.cause(syntax, true));
+        assertEquals("SQLState=null errorCode=-493", LbLog.cause(syntax, false));
     }
 
     @Test

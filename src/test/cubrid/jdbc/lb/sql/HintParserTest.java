@@ -307,6 +307,24 @@ public class HintParserTest {
         assertTrue(hs.isEmpty());
     }
 
+    /**
+     * r9 m3: a CTE name is one identifier as the engine reads it ({@code #} and every non-ASCII
+     * character are identifier characters), so a verb inside it is not the statement's.
+     */
+    @Test
+    public void aVerbInsideACteNameIsNotTheStatements() {
+        for (String name : new String[] {"c#update", "c#delete", "집계★insert", "c#select"}) {
+            HintSet hs =
+                    HintParser.parse(
+                            "WITH "
+                                    + name
+                                    + " AS (SELECT 1 AS a FROM db_root) SELECT /*+ TO_RW */ a FROM "
+                                    + name);
+            assertEquals(name, HintSet.TargetHint.TO_RW, hs.getTargetHint());
+        }
+        assertTrue(HintParser.parse("WITH#x AS (SELECT 1) SELECT /*+ TO_RW */ * FROM t").isEmpty());
+    }
+
     @Test
     public void assertWithSelectPrefersTopLevelHintOverCteHint() {
         HintSet hs =
@@ -487,5 +505,32 @@ public class HintParserTest {
     public void assertRemovedStatefulTokenDoesNotHideTargetHint() {
         HintSet hs = HintParser.parse("SELECT /*+ STICKY_TO_RW TO_RO */ * FROM t");
         assertEquals(HintSet.TargetHint.TO_RO, hs.getTargetHint());
+    }
+
+    /**
+     * M15: the classifier reads a query that opens with "(" as a SELECT, so a hint after that first
+     * SELECT counts as on a bare one. Ignored, a TO_RW meant for a read after a write ran on RO and
+     * returned a stale row instead of an error.
+     */
+    @Test
+    public void assertHintAfterSelectInsideLeadingParenthesis() {
+        assertEquals(
+                HintSet.TargetHint.TO_RW,
+                HintParser.parse("(SELECT /*+ TO_RW */ a FROM t) UNION (SELECT a FROM t2)")
+                        .getTargetHint());
+        assertEquals(
+                HintSet.TargetHint.TO_RW,
+                HintParser.parse("( SELECT /*+ TO_MASTER */ * FROM v)").getTargetHint());
+        assertEquals(
+                HintSet.TargetHint.TO_RO,
+                HintParser.parse("(( /* tag */ SELECT /*+ TO_RO */ a FROM t))").getTargetHint());
+    }
+
+    /** As in the classifier, only SELECT counts past a leading "(". */
+    @Test
+    public void assertLeadingParenthesisBeforeOtherVerbsGivesNoHint() {
+        assertTrue(
+                HintParser.parse("(WITH c AS (SELECT 1) SELECT /*+ TO_RO */ * FROM c)").isEmpty());
+        assertTrue(HintParser.parse("(UPDATE /*+ TO_RO */ t SET a = 1)").isEmpty());
     }
 }

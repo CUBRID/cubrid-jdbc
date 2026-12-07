@@ -31,6 +31,9 @@
 package cubrid.jdbc.lb.sql;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -141,5 +144,59 @@ public class SqlLexerTest {
     public void assertLeadingUnterminatedCommentSkipsToEnd() {
         String s = "/* never closed SELECT";
         assertEquals(s.length(), SqlLexer.skipWhitespaceAndComments(s, 0));
+    }
+
+    /** Backslash escapes are rewritten inside strings; a quoted identifier is left as it is. */
+    @Test
+    public void backslashEscapesAreReadInsideStringsOnly() {
+        assertEquals("SELECT '__' FROM t", SqlLexer.withBackslashEscapes("SELECT '\\'' FROM t"));
+        assertEquals(
+                "SELECT 1 AS \"a\\\" FROM t",
+                SqlLexer.withBackslashEscapes("SELECT 1 AS \"a\\\" FROM t"));
+        assertNull(SqlLexer.withBackslashEscapes("SELECT 1 FROM t WHERE a LIKE ? ESCAPE '\\'"));
+    }
+
+    private static String firstStatement(final String sql) {
+        return sql.substring(0, SqlLexer.statementEnd(sql, 0));
+    }
+
+    @Test
+    public void aStatementEndsAtItsTopLevelSemicolon() {
+        assertEquals("SELECT 1", firstStatement("SELECT 1; SELECT 2"));
+        assertEquals("SELECT ';' -- ;\n FROM t", firstStatement("SELECT ';' -- ;\n FROM t; X"));
+        assertEquals("SELECT 1", firstStatement("SELECT 1"));
+        assertEquals(18, SqlLexer.statementEnd("SELECT 1; SELECT 2;", 9));
+    }
+
+    /** r6 m5: the server's lexer reads a routine's body to the END of its outermost block. */
+    @Test
+    public void aRoutineIsOneStatementWhateverItsBodyHolds() {
+        final String[] routines = {
+            "CREATE PROCEDURE p() AS BEGIN NULL; END",
+            "create or replace procedure p() is begin null; end p",
+            "CREATE PROCEDURE p() AS LANGUAGE PLCSQL BEGIN NULL; END",
+            "CREATE OR REPLACE FUNCTION f(a INT) RETURN INT IS x INT := CASE WHEN a > 0 THEN 1"
+                    + " ELSE 2 END; BEGIN IF a = 1 THEN LOOP EXIT; END LOOP; END IF; CASE a WHEN 1"
+                    + " THEN NULL; END CASE; RETURN x; END f",
+            "CREATE PROCEDURE p() AS PROCEDURE q() AS BEGIN NULL; END; FUNCTION g RETURN INT AS"
+                    + " BEGIN RETURN 1; END; BEGIN q(); END",
+            "CREATE PROCEDURE p() AS begin_x INT; endx INT; BEGIN SELECT 'END;' INTO endx FROM"
+                    + " db_root; /* END; */ -- END;\n NULL; END",
+            "CREATE FUNCTION f() RETURN INT AS LANGUAGE JAVA NAME 'A.f(); return int'",
+        };
+        for (String routine : routines) {
+            assertEquals(routine, firstStatement(routine + "; SELECT 1 INTO v FROM db_root"));
+        }
+        final String open = "CREATE PROCEDURE p() AS BEGIN NULL; SELECT 1 FROM db_root";
+        assertEquals(open, firstStatement(open));
+    }
+
+    @Test
+    public void onlyCreateProcedureOrFunctionCreatesARoutine() {
+        assertTrue(SqlLexer.createsARoutine("/* c */ create or replace function f", 0));
+        assertTrue(SqlLexer.createsARoutine("SELECT 1; CREATE PROCEDURE p", 9));
+        assertFalse(SqlLexer.createsARoutine("CREATE TABLE procedure_t (a INT)", 0));
+        assertFalse(SqlLexer.createsARoutine("CREATE OR PROCEDURE p", 0));
+        assertFalse(SqlLexer.createsARoutine("CREATE TRIGGER t", 0));
     }
 }

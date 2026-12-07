@@ -35,6 +35,7 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+import cubrid.jdbc.driver.CUBRIDConnection;
 import cubrid.jdbc.driver.CUBRIDJDBCErrorCode;
 import cubrid.jdbc.lb.config.Endpoint;
 import cubrid.jdbc.lb.config.EndpointTopology;
@@ -137,6 +138,20 @@ public final class CommandCoverageFollowupTest {
 
         assertEquals(1, secondRwCalls.get());
         assertEquals(1, secondReadOnlyCalls.get());
+    }
+
+    /** r6 n2: the legs answer different modes; the write leg's is core's one connection's. */
+    @Test
+    public void setCasChangeModeAnswersTheWriteLegsPreviousMode() throws Exception {
+        LoadBalanceConnection connection = createBoundConnection();
+        bindPhysicalConnections(
+                connection,
+                answering(CUBRIDConnection.CAS_CHANGE_MODE_KEEP),
+                answering(CUBRIDConnection.CAS_CHANGE_MODE_AUTO));
+
+        assertEquals(
+                CUBRIDConnection.CAS_CHANGE_MODE_KEEP,
+                connection.setCASChangeMode(CUBRIDConnection.CAS_CHANGE_MODE_AUTO));
     }
 
     @Test
@@ -272,6 +287,16 @@ public final class CommandCoverageFollowupTest {
                     return Integer.valueOf(0);
                 }
                 return null;
+            }
+        };
+    }
+
+    /** A leg whose CAS had {@code previousMode}. */
+    private static Connection answering(final int previousMode) {
+        return new FakePhysicalConnection() {
+            @Override
+            protected Object dispatch(final String name, final Object[] args) {
+                return "setCASChangeMode".equals(name) ? Integer.valueOf(previousMode) : null;
             }
         };
     }

@@ -78,6 +78,160 @@ public class CachingSqlClassifierTest {
         assertEquals(2, delegate.count);
     }
 
+    /**
+     * r6 m7: a text that may hold a password is classified each time. The cache is JVM-wide, and a
+     * password it kept outlived the connection that sent it. r7 m6: the forms are those the engine
+     * hides from its logs (hide_password.cpp), and a DBLINK connection string.
+     */
+    @Test
+    public void aTextNamingACredentialIsNotKept() {
+        for (String sql :
+                new String[] {
+                    "CALL login('u', 'pw') ON CLASS db_user",
+                    "CREATE USER u PASSWORD 'pw'",
+                    "alter user u password 'pw'",
+                    "CALL add_user('fred', 's3cret') ON CLASS db_user",
+                    "CALL set_password('s3cret') ON (SELECT u FROM db_user u WHERE name = 'F')",
+                    "{call dba.login(?, ?)}",
+                    "/* c */ CREATE SERVER s (HOST='h', PORT=3300, DBNAME=d, USER=u, PASSWORD='p')",
+                    "ALTER SERVER s CHANGE PASSWORD='p'",
+                    "SELECT * FROM DBLINK('h:33000:db:u:s3cret:', 'SELECT a FROM t') AS t(a INT)",
+                    "SELECT 1; create user u password 'pw'"
+                }) {
+            CountingClassifier delegate = new CountingClassifier();
+            CachingSqlClassifier cache = new CachingSqlClassifier(delegate, 8192);
+            cache.classify(sql);
+            cache.classify(sql);
+            assertEquals(sql, 2, delegate.count);
+        }
+    }
+
+    /**
+     * r8 m1: the engine reads a quoted method name as the method, and hides its password too. r9
+     * m20: add_user holds neither password nor login, so only the quoted name keeps it out.
+     */
+    @Test
+    public void aCredentialCallWithAQuotedNameIsNotKept() {
+        for (String sql :
+                new String[] {
+                    "CALL \"login\"('u', 'pw') ON CLASS db_user",
+                    "CALL [add_user]('fred', 's3cret') ON CLASS db_user",
+                    "CALL `set_password`('s3cret') ON CLASS db_user",
+                    "{call dba.\"login\"(?, ?)}",
+                    "CALL \"add_user\"('fred', 's3cret') ON CLASS db_user",
+                    "CALL `add_user`('fred', 's3cret') ON CLASS db_user",
+                    "CALL dba.\"add_user\" /* c */ ('fred', 's3cret') ON CLASS db_user"
+                }) {
+            CountingClassifier delegate = new CountingClassifier();
+            CachingSqlClassifier cache = new CachingSqlClassifier(delegate, 8192);
+            cache.classify(sql);
+            cache.classify(sql);
+            assertEquals(sql, 2, delegate.count);
+        }
+    }
+
+    /**
+     * r9 m17: a literal as DBLINK's first argument is a connection string whatever it holds: one in
+     * double quotes, a string where ansi_quotes is off, or one whose user name holds a quote.
+     */
+    @Test
+    public void aDblinkConnectionStringInAnyQuoteIsNotKept() {
+        for (String sql :
+                new String[] {
+                    "SELECT * FROM DBLINK(\"h:33000:db:u:s3cret:\", 'SELECT a FROM t') AS t(a INT)",
+                    "SELECT * FROM DBLINK('h:33000:db:o''b:s3cret:', 'SELECT a FROM t') AS t(a INT)",
+                    "SELECT * FROM DBLINK('h:33000:db:o\\'b:s3cret:', 'SELECT a FROM t') AS t(a INT)",
+                    "SELECT * FROM DBLINK( /* c */ \"h:33000:db:u:s3cret:\", 'SELECT a') AS t(a INT)"
+                }) {
+            CountingClassifier delegate = new CountingClassifier();
+            CachingSqlClassifier cache = new CachingSqlClassifier(delegate, 8192);
+            cache.classify(sql);
+            cache.classify(sql);
+            assertEquals(sql, 2, delegate.count);
+        }
+    }
+
+    /** r8 m1: a literal in a text that names a password or a login may be one. */
+    @Test
+    public void aLiteralBesideACredentialWordIsNotKept() {
+        for (String sql :
+                new String[] {
+                    "UPDATE accounts SET password = 's3cret' WHERE id = 1",
+                    "INSERT INTO accounts (id, password) VALUES (1, 's3cret')",
+                    "UPDATE accounts SET password = \"s3cret\" WHERE id = 1",
+                    "SELECT id FROM accounts WHERE last_login < '2026-01-01'"
+                }) {
+            CountingClassifier delegate = new CountingClassifier();
+            CachingSqlClassifier cache = new CachingSqlClassifier(delegate, 8192);
+            cache.classify(sql);
+            cache.classify(sql);
+            assertEquals(sql, 2, delegate.count);
+        }
+    }
+
+    /** r7 m6: a word that only looks like a credential is kept, as any other text is. */
+    @Test
+    public void aTextOnlyNamingACredentialsColumnIsKept() {
+        for (String sql :
+                new String[] {
+                    "SELECT last_login, password_hash FROM accounts WHERE id = ?",
+                    "UPDATE accounts SET password = ? WHERE id = ?",
+                    "SELECT * FROM DBLINK(srv1, 'SELECT a FROM t') AS t(a INT)",
+                    "CREATE TABLE login_audit (id INT)"
+                }) {
+            CountingClassifier delegate = new CountingClassifier();
+            CachingSqlClassifier cache = new CachingSqlClassifier(delegate, 8192);
+            cache.classify(sql);
+            cache.classify(sql);
+            assertEquals(sql, 1, delegate.count);
+        }
+    }
+
+    /**
+     * r6 m7: a generation also rotates on the characters it holds, so distinct literal SQL keeps
+     * about a million characters at most instead of 8192 texts of up to 4096 each per generation.
+     */
+    @Test
+    public void aGenerationRotatesOnTheCharactersItHolds() {
+        StringBuilder pad = new StringBuilder();
+        while (pad.length() < 3990) {
+            pad.append('x');
+        }
+        CountingClassifier delegate = new CountingClassifier();
+        CachingSqlClassifier cache = new CachingSqlClassifier(delegate, 8192);
+        for (int i = 0; i < 300; i++) {
+            cache.classify("SELECT '" + pad + "', " + i);
+        }
+        assertEquals(300, delegate.count);
+
+        cache.classify("SELECT '" + pad + "', 0");
+
+        assertEquals("rotated out by characters, not by count", 301, delegate.count);
+    }
+
+    /** r9 m23 (T12): a generation rotated by characters counts its characters from 0 again. */
+    @Test
+    public void aGenerationRotatedByCharactersKeepsTextsAgain() {
+        StringBuilder pad = new StringBuilder();
+        while (pad.length() < 3990) {
+            pad.append('x');
+        }
+        CountingClassifier delegate = new CountingClassifier();
+        CachingSqlClassifier cache = new CachingSqlClassifier(delegate, 8192);
+        for (int i = 0; i < 300; i++) {
+            cache.classify("SELECT '" + pad + "', " + i);
+        }
+        final int rotated = delegate.count;
+
+        for (int round = 0; round < 3; round++) {
+            for (int i = 0; i < 10; i++) {
+                cache.classify("SELECT " + i);
+            }
+        }
+
+        assertEquals("ten short texts, each classified once", 10, delegate.count - rotated);
+    }
+
     @Test
     public void entrySurvivesOneRotationWithoutFullClear() {
         // maxEntries=2: A,B fill the hot generation; C overflows and rotates {A,B,C} to cold.

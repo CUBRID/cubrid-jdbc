@@ -34,6 +34,9 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.SequenceInputStream;
+import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Vector;
@@ -116,6 +119,46 @@ public final class StreamSocket extends UConnection {
     /** The CAS is gone: the next request reads end of stream where its reply should be. */
     public void loseCas() {
         input = new UTimedDataInputStream(new ByteArrayInputStream(new byte[0]), "cas", 0);
+    }
+
+    /** The connection breaks: reading the next reply fails with this exception. */
+    public void failNextReply(final IOException failure) {
+        input =
+                new UTimedDataInputStream(
+                        new InputStream() {
+                            @Override
+                            public int read() throws IOException {
+                                throw failure;
+                            }
+                        },
+                        "cas",
+                        0);
+    }
+
+    /**
+     * The CAS sends the header of the next reply and stops: the socket read for the body times out
+     * only after the driver's own read deadline of 1 ms has passed.
+     */
+    public void stallNextReplyBody() {
+        ByteBuffer header = ByteBuffer.allocate(8).putInt(4).put(casInfo);
+        InputStream silence =
+                new InputStream() {
+                    @Override
+                    public int read() throws IOException {
+                        try {
+                            Thread.sleep(50);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                        throw new SocketTimeoutException("Read timed out");
+                    }
+                };
+        input =
+                new UTimedDataInputStream(
+                        new SequenceInputStream(new ByteArrayInputStream(header.array()), silence),
+                        "cas",
+                        0,
+                        1);
     }
 
     /** Whether the next request reconnects first. */

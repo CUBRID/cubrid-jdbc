@@ -1806,6 +1806,7 @@ public abstract class UConnection {
 
         client = null;
         needReconnection = true;
+        forgetServerHandles();
     }
 
     public int currentIsolationLevel() {
@@ -1878,7 +1879,13 @@ public abstract class UConnection {
             logException(e);
         }
         clearPooledUStatements();
-        deferred_close_handle.clear();
+        forgetServerHandles();
+    }
+
+    void forgetServerHandles() {
+        if (deferred_close_handle != null) {
+            deferred_close_handle.clear();
+        }
     }
 
     UInputBuffer send_recv_msg(boolean recv_result, int timeout) throws UJciException, IOException {

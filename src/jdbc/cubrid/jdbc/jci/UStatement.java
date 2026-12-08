@@ -660,7 +660,8 @@ public class UStatement implements AutoCloseable {
         releaseUnsentUploads(bindings);
     }
 
-    /* An upload has no reference but its binding, so one no execute sent can go. */
+    /* An upload has no reference but its binding, so one no execute sent can go. With statement
+     * pooling a sent one goes too: the CAS keeps it while an open statement binds it. */
     private void releaseUnsentUploads(List<UBindParameter> bindings) {
         ArrayList<Long> tokens = new ArrayList<Long>();
         for (UBindParameter b : bindings) {
@@ -670,6 +671,10 @@ public class UStatement implements AutoCloseable {
                         tokens.add(b.unsentUploads[i]);
                         b.unsentUploads[i] = 0;
                     }
+                    if (b.sentUploads[i] > 0 && relatedConnection.brokerInfoStatementPooling()) {
+                        tokens.add(b.sentUploads[i]);
+                    }
+                    b.sentUploads[i] = 0;
                 }
             }
         }
@@ -966,6 +971,11 @@ public class UStatement implements AutoCloseable {
         if (bindParameter != null) {
             /* the CAS holds the uploads it bound now, and releases them with the statement */
             synchronized (bindParameter) {
+                for (int i = 0; i < bindParameter.unsentUploads.length; i++) {
+                    if (bindParameter.unsentUploads[i] > 0) {
+                        bindParameter.sentUploads[i] = bindParameter.unsentUploads[i];
+                    }
+                }
                 Arrays.fill(bindParameter.unsentUploads, 0);
             }
         }
@@ -2280,14 +2290,22 @@ public class UStatement implements AutoCloseable {
         }
 
         try {
-            long discarded;
+            ArrayList<Long> discarded = new ArrayList<Long>();
             synchronized (bindParameter) {
                 bindParameter.setParameter(index, type, data);
-                discarded = bindParameter.unsentUploads[index];
+                if (bindParameter.unsentUploads[index] > 0) {
+                    discarded.add(bindParameter.unsentUploads[index]);
+                }
+                /* a CAS handover may have dropped the statement that held a sent one */
+                if (bindParameter.sentUploads[index] > 0
+                        && relatedConnection.brokerInfoStatementPooling()) {
+                    discarded.add(bindParameter.sentUploads[index]);
+                }
                 bindParameter.unsentUploads[index] = 0;
+                bindParameter.sentUploads[index] = 0;
             }
-            if (discarded > 0) {
-                relatedConnection.getStream().uploadRelease(Collections.singletonList(discarded));
+            if (!discarded.isEmpty()) {
+                relatedConnection.getStream().uploadRelease(discarded);
             }
         } catch (UJciException e) {
             e.toUError(localError);

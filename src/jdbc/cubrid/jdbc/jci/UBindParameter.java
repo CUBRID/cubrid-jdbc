@@ -59,12 +59,15 @@ public class UBindParameter extends UParameter {
 
     /* per index, the token of an upload bound there that no execute has sent; 0 if none */
     long[] unsentUploads;
+    /* per index, the token an execute sent; a CAS handover drops the statement that held it */
+    long[] sentUploads;
 
     UBindParameter(int parameterNumber, byte dbmsType) {
         super(parameterNumber);
 
         isBinded = new boolean[number];
         unsentUploads = new long[number];
+        sentUploads = new long[number];
         this.dbmsType = dbmsType;
         paramMode = new byte[number];
 

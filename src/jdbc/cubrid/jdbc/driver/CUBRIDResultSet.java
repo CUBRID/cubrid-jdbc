@@ -35,6 +35,7 @@ import cubrid.jdbc.jci.UColumnInfo;
 import cubrid.jdbc.jci.UError;
 import cubrid.jdbc.jci.UErrorCode;
 import cubrid.jdbc.jci.UStatement;
+import cubrid.jdbc.jci.UUType;
 import cubrid.sql.CUBRIDOID;
 import java.io.Closeable;
 import java.io.IOException;
@@ -367,6 +368,10 @@ public class CUBRIDResultSet implements ResultSet {
         }
         if (obj != null && obj instanceof Clob) {
             checkGetXXXError();
+            if (obj instanceof CUBRIDClob) {
+                /* one read: length () of a multi-byte value would read it once more */
+                return ((CUBRIDClob) obj).readAll();
+            }
             Clob clob = (Clob) obj;
             int length;
             if (clob.length() > (long) Integer.MAX_VALUE) {
@@ -719,7 +724,9 @@ public class CUBRIDResultSet implements ResultSet {
         checkIsOpen();
 
         if (meta_data == null) {
-            meta_data = new CUBRIDResultSetMetaData(u_stmt.getColumnInfo());
+            meta_data =
+                    new CUBRIDResultSetMetaData(
+                            u_stmt.getColumnInfo(), con.u_con.brokerSpeaksV13());
         }
 
         return meta_data;
@@ -1873,6 +1880,12 @@ public class CUBRIDResultSet implements ResultSet {
 
     private void updateValue(int columnIndex, Object value) throws SQLException {
         checkCanUpdate(columnIndex);
+        byte type = column_info[columnIndex - 1].getColumnType();
+        if ((type == UUType.U_TYPE_BLOB || type == UUType.U_TYPE_CLOB)
+                && (value instanceof Blob || value instanceof Clob)) {
+            /* as on develop: a row update goes through the object, which takes no internal LOB */
+            throw CUBRIDException.notSupported();
+        }
 
         if (JavaTimeRules.isUnsupported(value)) {
             throw CUBRIDException.notSupported(

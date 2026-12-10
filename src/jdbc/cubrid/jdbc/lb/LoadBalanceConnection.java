@@ -2305,6 +2305,32 @@ public class LoadBalanceConnection extends CUBRIDConnection {
                 });
     }
 
+    public Blob createBfile() throws SQLException {
+        checkClosed();
+
+        return runRwCommand(
+                "createBfile",
+                new SqlExecution<Blob>() {
+                    public Blob run() throws SQLException {
+                        return extConn(getPhysicalConnForCmd(SessionLeg.RW), "createBfile")
+                                .createBfile();
+                    }
+                });
+    }
+
+    public Clob createCfile() throws SQLException {
+        checkClosed();
+
+        return runRwCommand(
+                "createCfile",
+                new SqlExecution<Clob>() {
+                    public Clob run() throws SQLException {
+                        return extConn(getPhysicalConnForCmd(SessionLeg.RW), "createCfile")
+                                .createCfile();
+                    }
+                });
+    }
+
     public byte[] lobNew(final int lobType) throws SQLException {
         checkClosed();
 

@@ -259,7 +259,13 @@ public final class LoadBalanceConnectionCastTest {
      * <p>The stream calls ({@code streamInit}, {@code streamData}, {@code streamEnd}, {@code
      * streamAbort}) are called only by driver-internal code: the COPY loader, which this connection
      * refuses, and the LOB upload, on the physical connection {@code createClob()} and {@code
-     * createBlob()} hand out, which is the write leg's here.
+     * createBlob()} hand out, which is the write leg's here. So is {@code getStreamSessionCount}:
+     * only that upload calls it, on its own connection.
+     *
+     * <p>{@code keepSeqReader}, {@code touchSeqReader} and {@code dropSeqReader} do reach this
+     * object: a Blob or Clob read through it is owned by it ({@code claimValueObjectOwnership}).
+     * They touch only the list of kept readers, which this object has as every connection does, and
+     * not {@code u_con}.
      */
     @Test
     public void packagePrivateMembersAreTheKnownUnreachableSet() {
@@ -283,10 +289,12 @@ public final class LoadBalanceConnectionCastTest {
                         + " confirm nothing hands a LoadBalanceConnection to a caller of it",
                 "[closeConnection(), createCUBRIDException(UError),"
                         + " createCUBRIDException(int, String, Throwable),"
-                        + " createCUBRIDException(int, Throwable), isSavepointTopologySupported(),"
-                        + " isSchemaSupported(), prepare(String, byte),"
+                        + " createCUBRIDException(int, Throwable), dropSeqReader(Closeable),"
+                        + " getStreamSessionCount(), isSavepointTopologySupported(),"
+                        + " isSchemaSupported(), keepSeqReader(Closeable), prepare(String, byte),"
                         + " removeStatement(Statement), streamAbort(), streamData(byte[]),"
-                        + " streamData(byte[], int, int), streamEnd(), streamInit(int, byte[])]",
+                        + " streamData(byte[], int, int), streamEnd(), streamInit(int, byte[]),"
+                        + " touchSeqReader(Closeable)]",
                 packagePrivate.toString());
     }
 

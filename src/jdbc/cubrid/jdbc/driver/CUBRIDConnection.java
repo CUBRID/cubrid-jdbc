@@ -665,8 +665,8 @@ public class CUBRIDConnection implements Connection {
     }
 
     protected void autoCommit() throws SQLException {
-        /* After a network timeout, let statements close instead of failing to commit. */
-        if (isClosedByNetworkTimeout()) {
+        /* After a network timeout or abort, let statements close instead of failing to commit. */
+        if (isPhysicalConnectionClosed()) {
             return;
         }
 
@@ -679,8 +679,8 @@ public class CUBRIDConnection implements Connection {
     }
 
     protected void autoRollback() throws SQLException {
-        /* After a network timeout, keep the caller's error instead of failing to roll back. */
-        if (isClosedByNetworkTimeout()) {
+        /* After a network timeout or abort, keep the caller's error, not a failed rollback. */
+        if (isPhysicalConnectionClosed()) {
             return;
         }
 
@@ -796,7 +796,7 @@ public class CUBRIDConnection implements Connection {
         return is_closed || u == null || u.isClosed();
     }
 
-    private boolean isClosedByNetworkTimeout() {
+    private boolean isPhysicalConnectionClosed() {
         UConnection u = u_con;
         return !is_closed && u != null && u.isClosed();
     }
@@ -1470,7 +1470,31 @@ public class CUBRIDConnection implements Connection {
 
     /* JDK 1.7 */
     public void abort(Executor executor) throws SQLException {
-        throw CUBRIDException.notSupported();
+        if (executor == null) {
+            throw createCUBRIDException(CUBRIDJDBCErrorCode.invalid_value, null);
+        }
+
+        SecurityManager securityManager = System.getSecurityManager();
+        if (securityManager != null) {
+            securityManager.checkPermission(new SQLPermission("callAbort"));
+        }
+
+        /* Not synchronized: a statement running on another thread holds this connection's lock. */
+        UConnection u = u_con;
+        if (isClosedWithoutLock() || u == null) {
+            return;
+        }
+
+        u.abort();
+        executor.execute(() -> closeAfterAbort(u));
+    }
+
+    private void closeAfterAbort(UConnection u) {
+        try {
+            close();
+        } catch (SQLException e) {
+            u.logException(e);
+        }
     }
 
     /* JDK 1.7 */

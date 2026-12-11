@@ -47,11 +47,16 @@ public class CUBRIDConnectionWrapperPooling extends CUBRIDConnection {
      * java.sql.Connection interface
      */
 
-    public synchronized void close() throws SQLException {
-        if (is_closed) return;
+    public void close() throws SQLException {
+        boolean connectionLost;
+        synchronized (this) {
+            if (is_closed) return;
 
-        closeConnection();
-        if (u_con.isClosed()) {
+            closeConnection();
+            connectionLost = u_con.isClosed();
+        }
+        // Outside this lock: the pooled connection takes its own lock first and then this one.
+        if (connectionLost) {
             pcon.notifyConnectionErrorOccurred(
                     createCUBRIDException(CUBRIDJDBCErrorCode.connection_closed, null));
         } else {

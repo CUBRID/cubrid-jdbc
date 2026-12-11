@@ -40,8 +40,6 @@
  */
 package cubrid.jdbc.jci;
 
-import cubrid.jdbc.driver.CUBRIDBlob;
-import cubrid.jdbc.driver.CUBRIDClob;
 import cubrid.jdbc.driver.CUBRIDOutResultSet;
 import cubrid.sql.CUBRIDOID;
 import cubrid.sql.CUBRIDTimestamptz;
@@ -60,7 +58,10 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.TimeZone;
 
 public class UStatement implements AutoCloseable {
@@ -528,11 +529,49 @@ public class UStatement implements AutoCloseable {
         bindValue(index, UUType.U_TYPE_OBJECT, oid);
     }
 
-    public void bindBlob(int index, Blob blob) {
-        bindValue(index, UUType.U_TYPE_BLOB, blob);
+    /* Each upload is made for one binding, so it is released if discarded before an execute. */
+    public void bindInternalLobUpload(int index, boolean blob, long token, long dataLength) {
+        InternalLobUpload v = internalLobUpload(blob, token, dataLength);
+        bindValue(index, v.type, v.marker);
+        if (errorHandler.getErrorCode() != UErrorCode.ER_NO_ERROR) {
+            relatedConnection.getStream().uploadRelease(Collections.singletonList(token));
+            return;
+        }
+        synchronized (bindParameter) {
+            bindParameter.unsentUploads[index] = token;
+        }
     }
 
-    public void bindClob(int index, Clob clob) {
+    /* the marker naming an internal LOB already streamed to the server */
+    public static final class InternalLobUpload {
+        final byte type;
+        final byte[] marker;
+
+        InternalLobUpload(byte type, byte[] marker) {
+            this.type = type;
+            this.marker = marker;
+        }
+    }
+
+    public static InternalLobUpload internalLobUpload(boolean blob, long token, long dataLength) {
+        String marker =
+                "@internal_lob_upload:"
+                        + (blob ? "B:" : "C:")
+                        + token
+                        + ":"
+                        + dataLength
+                        + ":"
+                        + (blob ? dataLength * 8 : dataLength);
+        return new InternalLobUpload(
+                blob ? UUType.U_TYPE_INTERNAL_BLOB_UPLOAD : UUType.U_TYPE_INTERNAL_CLOB_UPLOAD,
+                marker.getBytes(java.nio.charset.Charset.forName("US-ASCII")));
+    }
+
+    public void bindBfile(int index, Blob bfile) {
+        bindValue(index, UUType.U_TYPE_BFILE, bfile);
+    }
+
+    public void bindCfile(int index, Clob clob) {
         try {
             if (relatedConnection.getOracleStyleEmpltyString()
                     && clob != null
@@ -542,7 +581,7 @@ public class UStatement implements AutoCloseable {
         } catch (SQLException e) {
             relatedConnection.logException(e);
         }
-        bindValue(index, UUType.U_TYPE_CLOB, clob);
+        bindValue(index, UUType.U_TYPE_CFILE, clob);
     }
 
     public void addBatch() {
@@ -599,6 +638,7 @@ public class UStatement implements AutoCloseable {
         errorHandler = new UError(relatedConnection);
         if (batchParameter == null) return;
         synchronized (batchParameter) {
+            releaseUnsentUploads(batchParameter);
             batchParameter.clear();
         }
     }
@@ -606,8 +646,40 @@ public class UStatement implements AutoCloseable {
     public synchronized void clearBind() {
         errorHandler = new UError(relatedConnection);
         if (bindParameter == null) return;
+        releaseUnsentUploads(Collections.singletonList(bindParameter));
         synchronized (bindParameter) {
             bindParameter.clear();
+        }
+    }
+
+    /* The application closes the statement: no execute will send its unsent uploads. */
+    public synchronized void releaseUnsentUploads() {
+        ArrayList<UBindParameter> bindings = new ArrayList<UBindParameter>();
+        if (bindParameter != null) bindings.add(bindParameter);
+        if (batchParameter != null) bindings.addAll(batchParameter);
+        releaseUnsentUploads(bindings);
+    }
+
+    /* An upload has no reference but its binding, so one no execute sent can go. With statement
+     * pooling a sent one goes too: the CAS keeps it while an open statement binds it. */
+    private void releaseUnsentUploads(List<UBindParameter> bindings) {
+        ArrayList<Long> tokens = new ArrayList<Long>();
+        for (UBindParameter b : bindings) {
+            synchronized (b) {
+                for (int i = 0; i < b.unsentUploads.length; i++) {
+                    if (b.unsentUploads[i] > 0) {
+                        tokens.add(b.unsentUploads[i]);
+                        b.unsentUploads[i] = 0;
+                    }
+                    if (b.sentUploads[i] > 0 && relatedConnection.brokerInfoStatementPooling()) {
+                        tokens.add(b.sentUploads[i]);
+                    }
+                    b.sentUploads[i] = 0;
+                }
+            }
+        }
+        if (!tokens.isEmpty()) {
+            relatedConnection.getStream().uploadRelease(tokens);
         }
     }
 
@@ -849,6 +921,10 @@ public class UStatement implements AutoCloseable {
             executeResult = Math.min(maxFetchSize, executeResult);
         }
         totalTupleNumber = executeResult;
+        if (batchParameter != null) {
+            /* the batch is dropped without being executed */
+            releaseUnsentUploads(batchParameter);
+        }
         batchParameter = null;
 
         // jdbc cache feature
@@ -891,6 +967,17 @@ public class UStatement implements AutoCloseable {
         synchronized (relatedConnection) {
             writeExecuteRequest(maxField, isScrollable, queryTimeout, cacheData);
             inBuffer = relatedConnection.send_recv_msg();
+        }
+        if (bindParameter != null) {
+            /* the CAS holds the uploads it bound now, and releases them with the statement */
+            synchronized (bindParameter) {
+                for (int i = 0; i < bindParameter.unsentUploads.length; i++) {
+                    if (bindParameter.unsentUploads[i] > 0) {
+                        bindParameter.sentUploads[i] = bindParameter.unsentUploads[i];
+                    }
+                }
+                Arrays.fill(bindParameter.unsentUploads, 0);
+            }
         }
 
         // cache reusable
@@ -1367,7 +1454,7 @@ public class UStatement implements AutoCloseable {
         return (tuples[cursorPosition - currentFirstCursor].getOid());
     }
 
-    public synchronized CUBRIDBlob getBlob(int index) {
+    public synchronized java.sql.Blob getBlob(int index) {
         errorHandler = new UError(relatedConnection);
 
         Object obj = beforeGetXXX(index);
@@ -1381,7 +1468,7 @@ public class UStatement implements AutoCloseable {
         return null;
     }
 
-    public synchronized CUBRIDClob getClob(int index) {
+    public synchronized java.sql.Clob getClob(int index) {
         errorHandler = new UError(relatedConnection);
 
         Object obj = beforeGetXXX(index);
@@ -2212,8 +2299,22 @@ public class UStatement implements AutoCloseable {
         }
 
         try {
+            ArrayList<Long> discarded = new ArrayList<Long>();
             synchronized (bindParameter) {
                 bindParameter.setParameter(index, type, data);
+                if (bindParameter.unsentUploads[index] > 0) {
+                    discarded.add(bindParameter.unsentUploads[index]);
+                }
+                /* a CAS handover may have dropped the statement that held a sent one */
+                if (bindParameter.sentUploads[index] > 0
+                        && relatedConnection.brokerInfoStatementPooling()) {
+                    discarded.add(bindParameter.sentUploads[index]);
+                }
+                bindParameter.unsentUploads[index] = 0;
+                bindParameter.sentUploads[index] = 0;
+            }
+            if (!discarded.isEmpty()) {
+                relatedConnection.getStream().uploadRelease(discarded);
             }
         } catch (UJciException e) {
             e.toUError(localError);
@@ -2288,7 +2389,7 @@ public class UStatement implements AutoCloseable {
             collectionByte = inBuffer.readByte();
             if ((byte) (collectionByte & MASK_TYPE_HAS_2_BYTES) == 0) {
                 /* legacy protocol : we expect only simple type here */
-                typeInfo[0] = collectionByte;
+                typeInfo[0] = relatedConnection.typeForBroker(collectionByte);
                 typeInfo[2] = 1;
             } else {
                 byte typeInfoColumn[];
@@ -2296,7 +2397,7 @@ public class UStatement implements AutoCloseable {
 
                 charset = (byte) (collectionByte & MASK_CHARSET_FROM_TYPE);
                 collectionByte = (byte) (collectionByte & MASK_COLLECTION_FROM_TYPE);
-                setType = inBuffer.readByte();
+                setType = relatedConnection.typeForBroker(inBuffer.readByte());
                 typeInfoColumn = UColumnInfo.confirmType(setType, collectionByte);
                 typeInfo[0] = typeInfoColumn[0];
                 typeInfo[1] = typeInfoColumn[1];
@@ -2391,6 +2492,7 @@ public class UStatement implements AutoCloseable {
                     originalType = (byte) (fetchedType.byteValue() & MASK_TYPE_FROM_SINGLE_BYTE);
                 }
 
+                originalType = relatedConnection.typeForBroker(originalType);
                 realType = UColumnInfo.confirmType(originalType, collectionFlags);
                 tuples[index].setAttribute(1, new Short((short) realType[0]));
         }
@@ -2470,7 +2572,10 @@ public class UStatement implements AutoCloseable {
             case UUType.U_TYPE_SEQUENCE:
                 {
                     CUBRIDArray aArray;
-                    aArray = new CUBRIDArray(inBuffer.readByte(), inBuffer.readInt());
+                    aArray =
+                            new CUBRIDArray(
+                                    relatedConnection.typeForBroker(inBuffer.readByte()),
+                                    inBuffer.readInt());
                     int baseType = aArray.getBaseType();
                     for (int i = 0; i < aArray.getLength(); i++) {
                         int eleSize = inBuffer.readInt();
@@ -2497,10 +2602,15 @@ public class UStatement implements AutoCloseable {
                 } else {
                     return new CUBRIDOutResultSet(relatedConnection, inBuffer.readLong());
                 }
+            case UUType.U_TYPE_BFILE:
+                return inBuffer.readBfile(dataSize, relatedConnection.cubridcon);
+            case UUType.U_TYPE_CFILE:
+                return inBuffer.readCfile(dataSize, relatedConnection.cubridcon);
             case UUType.U_TYPE_BLOB:
-                return inBuffer.readBlob(dataSize, relatedConnection.cubridcon);
+                /* arrives as a locator or inline content; only a server with internal LOBs sends it */
+                return inBuffer.readInternalBlob(dataSize, relatedConnection.cubridcon);
             case UUType.U_TYPE_CLOB:
-                return inBuffer.readClob(dataSize, relatedConnection.cubridcon);
+                return inBuffer.readInternalClob(dataSize, relatedConnection.cubridcon);
             case UUType.U_TYPE_NULL:
                 return null;
             default:
@@ -2577,6 +2687,7 @@ public class UStatement implements AutoCloseable {
                 collectionByte = (byte) (collectionByte & MASK_COLLECTION_FROM_TYPE);
                 type = inBuffer.readByte();
             }
+            type = relatedConnection.typeForBroker(type);
 
             scale = inBuffer.readShort();
             precision = inBuffer.readInt();

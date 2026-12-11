@@ -427,7 +427,7 @@ public abstract class UConnection {
             return null;
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             return null;
         }
         if (returnValue.getRecentError().getErrorCode() != UErrorCode.ER_NO_ERROR) {
@@ -461,7 +461,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
         return null;
     }
@@ -497,7 +497,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
         return CUBRIDIsolationLevel.TRAN_UNKNOWN_ISOLATION;
     }
@@ -535,7 +535,7 @@ public abstract class UConnection {
         } catch (IOException e) {
             logException(e);
             if (errorHandler.getErrorCode() != UErrorCode.ER_CONNECTION)
-                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             return null;
         }
 
@@ -598,7 +598,7 @@ public abstract class UConnection {
         } catch (IOException e) {
             logException(e);
             if (errorHandler.getErrorCode() != UErrorCode.ER_CONNECTION)
-                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             return null;
         }
         if (returnValue.getRecentError().getErrorCode() != UErrorCode.ER_NO_ERROR) {
@@ -671,7 +671,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
         return null;
     }
@@ -691,7 +691,7 @@ public abstract class UConnection {
             return;
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             return;
         }
     }
@@ -710,7 +710,7 @@ public abstract class UConnection {
             return;
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             return;
         }
     }
@@ -732,7 +732,7 @@ public abstract class UConnection {
         } catch (IOException e) {
             logException(e);
             if (errorHandler.getErrorCode() != UErrorCode.ER_CONNECTION)
-                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             return;
         }
     }
@@ -754,7 +754,7 @@ public abstract class UConnection {
         } catch (IOException e) {
             logException(e);
             if (errorHandler.getErrorCode() != UErrorCode.ER_CONNECTION)
-                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             return;
         }
     }
@@ -783,7 +783,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
     }
 
@@ -813,7 +813,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
         return 0;
     }
@@ -851,7 +851,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
 
         return null;
@@ -884,7 +884,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             errorHandler.setStackTrace(e.getStackTrace());
         } finally {
             skip_checkcas = false;
@@ -913,7 +913,7 @@ public abstract class UConnection {
                 return null;
             } catch (IOException e) {
                 logException(e);
-                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
                 errorHandler.setStackTrace(e.getStackTrace());
                 return null;
             }
@@ -926,7 +926,7 @@ public abstract class UConnection {
                 e.toUError(errorHandler);
             } catch (IOException e) {
                 logException(e);
-                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
                 errorHandler.setStackTrace(e.getStackTrace());
             }
         }
@@ -967,7 +967,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
     }
 
@@ -1005,7 +1005,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
     }
 
@@ -1039,7 +1039,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
     }
 
@@ -1071,7 +1071,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
 
         return errorHandler.getJdbcErrorCode();
@@ -1111,7 +1111,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         } catch (Exception e) {
             logException(e);
             errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN);
@@ -1151,7 +1151,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         } catch (Exception e) {
             logException(e);
             errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN);
@@ -1194,7 +1194,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         } catch (Exception e) {
             logException(e);
             errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN);
@@ -1337,7 +1337,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
 
         return numShard;
@@ -1683,7 +1683,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
     }
 
@@ -1791,7 +1791,7 @@ public abstract class UConnection {
                 errorHandler.clear();
             } catch (IOException e) {
                 logException(e);
-                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             } catch (UJciException e) {
                 logException(e);
                 e.toUError(errorHandler);

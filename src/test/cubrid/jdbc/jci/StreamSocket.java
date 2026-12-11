@@ -34,6 +34,9 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.SequenceInputStream;
+import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Vector;
@@ -53,6 +56,8 @@ public final class StreamSocket extends UConnection {
 
     private boolean autoCommit = true;
 
+    private IOException reconnectFailure;
+
     /**
      * @param protocolVersion the protocol version the CAS reported at connect
      * @param additionalFlags the additional-flag byte of the CAS's last reply
@@ -66,6 +71,7 @@ public final class StreamSocket extends UConnection {
         output = new DataOutputStream(sent);
         outBuffer = new UOutputBuffer(this);
         deferred_close_handle = new Vector<Integer>();
+        pooled_ustmts = new Vector<UStatement>();
         report(additionalFlags);
     }
 
@@ -118,9 +124,54 @@ public final class StreamSocket extends UConnection {
         input = new UTimedDataInputStream(new ByteArrayInputStream(new byte[0]), "cas", 0);
     }
 
+    /** The connection breaks: reading the next reply fails with this exception. */
+    public void failNextReply(final IOException failure) {
+        input =
+                new UTimedDataInputStream(
+                        new InputStream() {
+                            @Override
+                            public int read() throws IOException {
+                                throw failure;
+                            }
+                        },
+                        "cas",
+                        0);
+    }
+
+    /**
+     * The CAS sends the header of the next reply and stops: the socket read for the body times out
+     * only after the driver's own read deadline of 1 ms has passed.
+     */
+    public void stallNextReplyBody() {
+        ByteBuffer header = ByteBuffer.allocate(8).putInt(4).put(casInfo);
+        InputStream silence =
+                new InputStream() {
+                    @Override
+                    public int read() throws IOException {
+                        try {
+                            Thread.sleep(50);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                        throw new SocketTimeoutException("Read timed out");
+                    }
+                };
+        input =
+                new UTimedDataInputStream(
+                        new SequenceInputStream(new ByteArrayInputStream(header.array()), silence),
+                        "cas",
+                        0,
+                        1);
+    }
+
     /** Whether the next request reconnects first. */
     public boolean reconnects() {
         return needReconnection;
+    }
+
+    /** Reconnecting fails with this exception, as when the new CAS breaks the connection. */
+    public void failReconnect(final IOException failure) {
+        reconnectFailure = failure;
     }
 
     /** Every request sent so far, as it went on the wire. */
@@ -137,7 +188,11 @@ public final class StreamSocket extends UConnection {
     }
 
     @Override
-    protected void checkReconnect() {}
+    protected void checkReconnect() throws IOException {
+        if (needReconnection && reconnectFailure != null) {
+            throw reconnectFailure;
+        }
+    }
 
     /** The broker reports the CAS alive. */
     @Override

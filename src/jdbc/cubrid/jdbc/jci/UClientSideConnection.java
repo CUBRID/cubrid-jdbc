@@ -390,7 +390,7 @@ public class UClientSideConnection extends UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         } catch (Exception e) {
             logException(e);
             errorHandler.setErrorMessage(UErrorCode.ER_UNKNOWN, e.getMessage());

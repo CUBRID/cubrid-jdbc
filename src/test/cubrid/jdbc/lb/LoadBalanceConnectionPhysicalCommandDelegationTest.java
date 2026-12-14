@@ -31,8 +31,11 @@
 package cubrid.jdbc.lb;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import cubrid.jdbc.driver.CUBRIDJDBCErrorCode;
 import cubrid.jdbc.lb.config.Endpoint;
 import cubrid.jdbc.lb.config.EndpointTopology;
 import cubrid.jdbc.lb.connection.SimpleEndpointConnManager;
@@ -40,9 +43,12 @@ import cubrid.jdbc.lb.metrics.MetricsTestAccess;
 import cubrid.jdbc.lb.state.SharedSelectorState;
 import java.sql.Connection;
 import java.sql.ResultSet;
+import java.sql.SQLClientInfoException;
 import java.sql.SQLWarning;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Properties;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.Test;
 
@@ -357,6 +363,63 @@ public final class LoadBalanceConnectionPhysicalCommandDelegationTest {
 
         assertEquals(1, masterSetSchemaCalls.get());
         assertEquals(0, readOnlySetSchemaCalls.get());
+    }
+
+    @Test
+    public void assertSetClientInfoDelegatesToMasterPhysicalOnly() throws Exception {
+        LoadBalanceConnection connection = createBoundConnection();
+        final AtomicInteger masterSetClientInfoCalls = new AtomicInteger();
+        final AtomicInteger readOnlySetClientInfoCalls = new AtomicInteger();
+        Connection master =
+                new FakePhysicalConnection() {
+                    @Override
+                    protected Object dispatch(final String name, final Object[] args) {
+                        if ("setClientInfo".equals(name)) {
+                            masterSetClientInfoCalls.incrementAndGet();
+                        }
+                        return null;
+                    }
+                };
+        Connection readOnly =
+                new FakePhysicalConnection() {
+                    @Override
+                    protected Object dispatch(final String name, final Object[] args) {
+                        if ("setClientInfo".equals(name)) {
+                            readOnlySetClientInfoCalls.incrementAndGet();
+                        }
+                        return null;
+                    }
+                };
+        bindPhysicalConnections(connection, master, readOnly);
+
+        connection.setClientInfo("ApplicationName", "app");
+        connection.setClientInfo(new Properties());
+
+        assertEquals(2, masterSetClientInfoCalls.get());
+        assertEquals(0, readOnlySetClientInfoCalls.get());
+    }
+
+    @Test
+    public void assertSetClientInfoRefusalFromMasterReachesTheCallerUnchanged() throws Exception {
+        LoadBalanceConnection connection = createBoundConnection();
+        final SQLClientInfoException refusal =
+                new SQLClientInfoException(
+                        "refused", null, CUBRIDJDBCErrorCode.invalid_value, Collections.emptyMap());
+        Connection master =
+                new FakePhysicalConnection() {
+                    @Override
+                    public void setClientInfo(final Properties properties)
+                            throws SQLClientInfoException {
+                        throw refusal;
+                    }
+                };
+        bindPhysicalConnections(connection, master, new FakePhysicalConnection());
+
+        SQLClientInfoException e =
+                assertThrows(
+                        SQLClientInfoException.class,
+                        () -> connection.setClientInfo((Properties) null));
+        assertSame(refusal, e);
     }
 
     @Test

@@ -118,8 +118,12 @@ public class UClientSideConnection extends UConnection {
                 return;
             }
             setBeginTime();
-            checkReconnect();
+            /* Not checkReconnect(): getConnection keeps request_timeout for a login timeout. */
+            reconnectIfNeeded();
             endTransaction(true);
+            if (isClosed) {
+                throw new CUBRIDException(errorHandler);
+            }
         } catch (UJciException e) {
             clientSocketClose();
             e.toUError(errorHandler);
@@ -181,6 +185,21 @@ public class UClientSideConnection extends UConnection {
 
     @Override
     protected void checkReconnect() throws IOException, UJciException {
+        /* A timed-out reconnect closes only its new socket; the next request connects again. */
+        try {
+            reconnectIfNeeded();
+        } catch (SocketTimeoutException e) {
+            clientSocketClose();
+            throw createTimeoutException(e);
+        } catch (UJciException e) {
+            if (e.getJciError() == UErrorCode.ER_TIMEOUT) {
+                clientSocketClose();
+            }
+            throw e;
+        }
+    }
+
+    private void reconnectIfNeeded() throws IOException, UJciException {
         super.checkReconnect();
 
         if (getCASInfoStatus() == CAS_INFO_STATUS_INACTIVE && check_cas() == false) {

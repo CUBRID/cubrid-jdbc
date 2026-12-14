@@ -59,9 +59,11 @@ import java.sql.Savepoint;
 import java.sql.Statement;
 import java.sql.Struct;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.Executor;
 
 /**
@@ -1347,19 +1349,24 @@ public class CUBRIDConnection implements Connection {
     }
 
     /* JDK 1.6 */
+    @Override
     public Properties getClientInfo() throws SQLException {
-        throw CUBRIDException.notSupported();
+        checkIsOpen();
+        return new Properties();
     }
 
     /* JDK 1.6 */
-    public String getClientInfo(String arg0) throws SQLException {
-        throw CUBRIDException.notSupported();
+    @Override
+    public String getClientInfo(String name) throws SQLException {
+        checkIsOpen();
+        return null;
     }
 
     /* JDK 1.6 */
+    @Override
     public synchronized boolean isValid(int timeout) throws SQLException {
         if (timeout < 0) {
-            throw new SQLException();
+            throw createCUBRIDException(CUBRIDJDBCErrorCode.invalid_value, null);
         }
 
         if (isClosedWithoutLock()) return false;
@@ -1371,17 +1378,47 @@ public class CUBRIDConnection implements Connection {
     }
 
     /* JDK 1.6 */
-    public void setClientInfo(Properties arg0) throws SQLClientInfoException {
-        SQLClientInfoException clientEx = new SQLClientInfoException();
-        clientEx.initCause(new java.lang.UnsupportedOperationException());
-        throw clientEx;
+    @Override
+    public synchronized void setClientInfo(Properties properties) throws SQLClientInfoException {
+        Set<String> names =
+                properties == null ? Collections.emptySet() : properties.stringPropertyNames();
+        if (isClosedWithoutLock()) {
+            throw CUBRIDException.clientInfoFailed(
+                    createCUBRIDException(CUBRIDJDBCErrorCode.connection_closed, null), names);
+        }
+        if (properties == null) {
+            throw CUBRIDException.clientInfoFailed(
+                    createCUBRIDException(CUBRIDJDBCErrorCode.invalid_value, null), names);
+        }
+        names.forEach(this::addClientInfoWarning);
     }
 
     /* JDK 1.6 */
-    public void setClientInfo(String arg0, String arg1) throws SQLClientInfoException {
-        SQLClientInfoException clientEx = new SQLClientInfoException();
-        clientEx.initCause(new java.lang.UnsupportedOperationException());
-        throw clientEx;
+    @Override
+    public synchronized void setClientInfo(String name, String value)
+            throws SQLClientInfoException {
+        if (isClosedWithoutLock()) {
+            throw CUBRIDException.clientInfoFailed(
+                    createCUBRIDException(CUBRIDJDBCErrorCode.connection_closed, null),
+                    Collections.singleton(name));
+        }
+        addClientInfoWarning(name);
+    }
+
+    private void addClientInfoWarning(String name) {
+        addWarning(
+                new SQLWarning(
+                        String.format(
+                                "Cannot set the client info property %s; it is not supported",
+                                name)));
+    }
+
+    private void addWarning(SQLWarning warning) {
+        if (warnings == null) {
+            warnings = warning;
+        } else {
+            warnings.setNextWarning(warning);
+        }
     }
 
     /* JDK 1.6 */
@@ -1405,6 +1442,7 @@ public class CUBRIDConnection implements Connection {
     }
 
     /* JDK 1.7 */
+    @Override
     public synchronized void setSchema(String schema) throws SQLException {
         checkIsOpen();
         if (schema == null) {
@@ -1421,11 +1459,7 @@ public class CUBRIDConnection implements Connection {
                         String.format(
                                 "Cannot change the current schema to %s; it remains %s",
                                 schema, current));
-        if (warnings == null) {
-            warnings = warning;
-        } else {
-            warnings.setNextWarning(warning);
-        }
+        addWarning(warning);
     }
 
     /* JDK 1.7 */

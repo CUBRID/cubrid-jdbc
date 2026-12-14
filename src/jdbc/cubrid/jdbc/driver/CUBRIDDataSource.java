@@ -36,7 +36,6 @@ import cubrid.jdbc.jci.UJCIManager;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Properties;
-import java.util.logging.Logger;
 import javax.naming.NamingException;
 import javax.naming.Reference;
 
@@ -144,10 +143,5 @@ public class CUBRIDDataSource extends CUBRIDDataSourceBase
                 CUBRIDJDBCErrorCode.invalid_value,
                 CUBRIDException.cannotUnwrapMessage(iface),
                 null);
-    }
-
-    /* JDK 1.7 */
-    public Logger getParentLogger() {
-        throw new java.lang.UnsupportedOperationException();
     }
 }

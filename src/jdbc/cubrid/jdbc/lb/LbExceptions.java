@@ -33,8 +33,13 @@ package cubrid.jdbc.lb;
 import cubrid.jdbc.driver.CUBRIDException;
 import cubrid.jdbc.driver.CUBRIDJDBCErrorCode;
 import java.io.IOException;
+import java.sql.ClientInfoStatus;
+import java.sql.SQLClientInfoException;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
 
 /** Factory for the exceptions LB-JDBC throws ({@link LbJDBCErrorCode} band and core codes). */
 public final class LbExceptions {
@@ -60,6 +65,22 @@ public final class LbExceptions {
                 CUBRIDJDBCErrorCode.getMessage(CUBRIDJDBCErrorCode.not_supported),
                 null,
                 CUBRIDJDBCErrorCode.not_supported);
+    }
+
+    /**
+     * A client info property could not be set. Same type, code and failed properties as the core
+     * driver's, so the refusal looks the same on both connections.
+     *
+     * @param cause the refusal the exception carries
+     * @param names the properties the caller tried to set
+     * @return the exception to throw
+     */
+    static SQLClientInfoException clientInfoFailed(
+            final SQLException cause, final Set<String> names) {
+        final Map<String, ClientInfoStatus> failed = new HashMap<>();
+        names.forEach(name -> failed.put(name, ClientInfoStatus.REASON_UNKNOWN));
+        return new SQLClientInfoException(
+                cause.getMessage(), cause.getSQLState(), cause.getErrorCode(), failed, cause);
     }
 
     /**
@@ -99,6 +120,10 @@ public final class LbExceptions {
      */
     public static CUBRIDException streamReadFailed(final IOException cause) {
         return withCoreDetail(CUBRIDJDBCErrorCode.ioexception_in_stream, null, cause);
+    }
+
+    public static CUBRIDException negativeLength() {
+        return new CUBRIDException(CUBRIDJDBCErrorCode.negative_value_for_length);
     }
 
     public static CUBRIDException invalidValue(final String detail) {

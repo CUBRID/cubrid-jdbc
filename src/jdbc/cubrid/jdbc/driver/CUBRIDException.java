@@ -32,9 +32,14 @@
 package cubrid.jdbc.driver;
 
 import cubrid.jdbc.jci.UError;
+import java.sql.ClientInfoStatus;
 import java.sql.JDBCType;
+import java.sql.SQLClientInfoException;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
 
 public class CUBRIDException extends SQLException {
     private static final long serialVersionUID = -1902040094322313271L;
@@ -92,6 +97,13 @@ public class CUBRIDException extends SQLException {
                 CUBRIDJDBCErrorCode.getMessage(CUBRIDJDBCErrorCode.not_supported) + reason,
                 null,
                 CUBRIDJDBCErrorCode.not_supported);
+    }
+
+    static SQLClientInfoException clientInfoFailed(SQLException cause, Set<String> names) {
+        Map<String, ClientInfoStatus> failed = new HashMap<>();
+        names.forEach(name -> failed.put(name, ClientInfoStatus.REASON_UNKNOWN));
+        return new SQLClientInfoException(
+                cause.getMessage(), cause.getSQLState(), cause.getErrorCode(), failed, cause);
     }
 
     /*

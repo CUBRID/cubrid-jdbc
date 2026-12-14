@@ -412,10 +412,11 @@ class CUBRIDResultSetWithoutQuery implements ResultSet {
         return getObject(findColumn(columnName));
     }
 
+    @Override
     public synchronized int findColumn(String columnName) throws SQLException {
         checkIsOpen();
         if (columnName == null) {
-            throw new IllegalArgumentException();
+            throw new CUBRIDException(CUBRIDJDBCErrorCode.invalid_column_name);
         }
         int i;
         for (i = 0; i < this.column_name.length; i++) {
@@ -1002,8 +1003,10 @@ class CUBRIDResultSetWithoutQuery implements ResultSet {
     }
 
     /* JDK 1.6 */
-    public int getHoldability() throws SQLException {
-        throw CUBRIDException.notSupported();
+    @Override
+    public synchronized int getHoldability() throws SQLException {
+        checkIsOpen();
+        return HOLD_CURSORS_OVER_COMMIT;
     }
 
     /* JDK 1.6 */

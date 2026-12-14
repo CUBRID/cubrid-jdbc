@@ -2669,10 +2669,27 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
         return true;
     }
 
+    @Override
     public synchronized ResultSet getUDTs(
             String catalog, String schemaPattern, String typeNamePattern, int[] types)
             throws SQLException {
-        throw CUBRIDException.notSupported();
+        checkIsOpen();
+
+        String[] names = {
+            "TYPE_CAT", "TYPE_SCHEM", "TYPE_NAME", "CLASS_NAME", "DATA_TYPE", "REMARKS", "BASE_TYPE"
+        };
+        int[] columnTypes = {
+            UUType.U_TYPE_VARCHAR,
+            UUType.U_TYPE_VARCHAR,
+            UUType.U_TYPE_VARCHAR,
+            UUType.U_TYPE_VARCHAR,
+            UUType.U_TYPE_INT,
+            UUType.U_TYPE_VARCHAR,
+            UUType.U_TYPE_SHORT
+        };
+        boolean[] nullable = {true, true, false, false, false, true, true};
+
+        return new CUBRIDResultSetWithoutQuery(7, columnTypes, names, nullable, null);
     }
 
     public synchronized Connection getConnection() throws SQLException {
@@ -3140,8 +3157,17 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
     }
 
     /* JDK 1.6 */
-    public ResultSet getClientInfoProperties() throws SQLException {
-        throw CUBRIDException.notSupported();
+    @Override
+    public synchronized ResultSet getClientInfoProperties() throws SQLException {
+        checkIsOpen();
+
+        String[] names = {"NAME", "MAX_LEN", "DEFAULT_VALUE", "DESCRIPTION"};
+        int[] types = {
+            UUType.U_TYPE_VARCHAR, UUType.U_TYPE_INT, UUType.U_TYPE_VARCHAR, UUType.U_TYPE_VARCHAR
+        };
+        boolean[] nullable = {false, false, true, true};
+
+        return new CUBRIDResultSetWithoutQuery(4, types, names, nullable, null);
     }
 
     /* JDK 1.6 */

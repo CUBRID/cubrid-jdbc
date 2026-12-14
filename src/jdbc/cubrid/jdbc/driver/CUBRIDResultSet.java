@@ -751,10 +751,11 @@ public class CUBRIDResultSet implements ResultSet {
         return getObject(findColumn(columnName));
     }
 
+    @Override
     public synchronized int findColumn(String columnName) throws SQLException {
         checkIsOpen();
 
-        Integer index = col_name_to_index.get(columnName.toLowerCase());
+        Integer index = columnName == null ? null : col_name_to_index.get(columnName.toLowerCase());
         if (index == null) {
             throw con.createCUBRIDException(CUBRIDJDBCErrorCode.invalid_column_name, null);
         }
@@ -984,6 +985,7 @@ public class CUBRIDResultSet implements ResultSet {
         return true;
     }
 
+    @Override
     public synchronized void setFetchDirection(int direction) throws SQLException {
         checkIsOpen();
 
@@ -994,7 +996,7 @@ public class CUBRIDResultSet implements ResultSet {
         if (direction != FETCH_FORWARD
                 && direction != FETCH_REVERSE
                 && direction != FETCH_UNKNOWN) {
-            throw new IllegalArgumentException();
+            throw con.createCUBRIDException(CUBRIDJDBCErrorCode.invalid_value, null);
         }
 
         fetch_direction = direction;
@@ -1017,11 +1019,12 @@ public class CUBRIDResultSet implements ResultSet {
         return fetch_direction;
     }
 
+    @Override
     public synchronized void setFetchSize(int rows) throws SQLException {
         checkIsOpen();
 
         if (rows < 0) {
-            throw new IllegalArgumentException();
+            throw con.createCUBRIDException(CUBRIDJDBCErrorCode.invalid_value, null);
         }
 
         fetch_size = rows;
@@ -1146,6 +1149,7 @@ public class CUBRIDResultSet implements ResultSet {
         updateValue(columnIndex, x);
     }
 
+    @Override
     public synchronized void updateAsciiStream(int columnIndex, InputStream x, int length)
             throws SQLException {
         checkIsOpen();
@@ -1155,7 +1159,7 @@ public class CUBRIDResultSet implements ResultSet {
         checkColumnIsUpdatable(columnIndex);
 
         if (length < 0) {
-            throw new IllegalArgumentException();
+            throw con.createCUBRIDException(CUBRIDJDBCErrorCode.negative_value_for_length, null);
         }
 
         byte[] value = new byte[length];
@@ -1172,6 +1176,7 @@ public class CUBRIDResultSet implements ResultSet {
         updateValue(columnIndex, new String(value, 0, len));
     }
 
+    @Override
     public synchronized void updateBinaryStream(int columnIndex, InputStream x, int length)
             throws SQLException {
         checkIsOpen();
@@ -1181,7 +1186,7 @@ public class CUBRIDResultSet implements ResultSet {
         checkColumnIsUpdatable(columnIndex);
 
         if (length < 0) {
-            throw new IllegalArgumentException();
+            throw con.createCUBRIDException(CUBRIDJDBCErrorCode.negative_value_for_length, null);
         }
 
         byte[] value = new byte[length];
@@ -1204,6 +1209,7 @@ public class CUBRIDResultSet implements ResultSet {
         updateValue(columnIndex, value2);
     }
 
+    @Override
     public synchronized void updateCharacterStream(int columnIndex, Reader x, int length)
             throws SQLException {
         checkIsOpen();
@@ -1213,7 +1219,7 @@ public class CUBRIDResultSet implements ResultSet {
         checkColumnIsUpdatable(columnIndex);
 
         if (length < 0) {
-            throw new IllegalArgumentException();
+            throw con.createCUBRIDException(CUBRIDJDBCErrorCode.negative_value_for_length, null);
         }
 
         char[] value = new char[length];

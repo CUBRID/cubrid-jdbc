@@ -85,6 +85,7 @@ public class CUBRIDDriver implements Driver {
     public static final int default_port = 30000;
     public static final String default_user = "public";
     public static final String default_password = "";
+    private static final Logger PARENT_LOGGER = Logger.getLogger("cubrid.jdbc");
 
     private static final String URL_PATTERN =
             "jdbc:cubrid(-oracle|-mysql)?:([a-zA-Z_0-9\\.-]*):([0-9]*):([^:]+):([^:]*):([^:]*):(\\?[a-zA-Z_0-9]+=[^&=?]+(&[a-zA-Z_0-9]+=[^&=?]+)*)?";
@@ -651,8 +652,9 @@ public class CUBRIDDriver implements Driver {
     }
 
     /* JDK 1.7 */
+    @Override
     public Logger getParentLogger() {
-        throw new java.lang.UnsupportedOperationException();
+        return PARENT_LOGGER;
     }
 
     private boolean existPropertiesFile(String filePath) {

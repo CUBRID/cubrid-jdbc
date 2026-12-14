@@ -904,12 +904,12 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
 
     @Override
     public boolean isPoolable() throws SQLException {
-        throw LbExceptions.featureNotSupported();
+        return super.isPoolable();
     }
 
     @Override
     public void setPoolable(final boolean poolable) throws SQLException {
-        throw LbExceptions.featureNotSupported();
+        super.setPoolable(poolable);
     }
 
     @Override

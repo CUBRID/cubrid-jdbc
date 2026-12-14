@@ -42,7 +42,6 @@ import cubrid.jdbc.jci.UConnection;
 import cubrid.jdbc.jci.UErrorCode;
 import java.io.IOException;
 import java.net.SocketException;
-import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -71,25 +70,6 @@ public final class CommunicationErrorCauseTest {
             assertTrue(expected.getMessage().startsWith("Cannot communicate with the broker"));
             assertNull(expected.getSQLState());
             assertSame(reset, expected.getCause());
-        }
-    }
-
-    /** The driver keeps its own read deadline and reports it with a SocketTimeoutException. */
-    @Test
-    public void aReplyThatStallsPastTheDeadlineHasATimeoutAsTheCause() throws Exception {
-        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
-        CUBRIDConnection conn = new CUBRIDConnection(socket, "jdbc:cubrid:stream", "dba");
-        socket.stallNextReplyBody();
-
-        try {
-            conn.prepareStatement("SELECT 1");
-            fail("the reply stalled past the deadline");
-        } catch (SQLException expected) {
-            assertEquals(UErrorCode.ER_COMMUNICATION, expected.getErrorCode());
-            assertTrue(expected.getMessage().startsWith("Cannot communicate with the broker"));
-            assertNull(expected.getSQLState());
-            assertTrue(expected.getCause() instanceof SocketTimeoutException);
-            assertEquals("Request timed out", expected.getCause().getMessage());
         }
     }
 

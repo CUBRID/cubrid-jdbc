@@ -1806,7 +1806,6 @@ public abstract class UConnection {
     }
 
     public synchronized void resetConnection() {
-        // also drops the old CAS's handle numbers (APIS-1147)
         clientSocketClose();
     }
 

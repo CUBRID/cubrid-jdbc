@@ -1806,14 +1806,8 @@ public abstract class UConnection {
     }
 
     public synchronized void resetConnection() {
-        try {
-            if (client != null) client.close();
-        } catch (Exception e) {
-        }
-
-        client = null;
-        needReconnection = true;
-        forgetServerHandles();
+        // also drops the old CAS's handle numbers (APIS-1147)
+        clientSocketClose();
     }
 
     public int currentIsolationLevel() {
@@ -1886,13 +1880,7 @@ public abstract class UConnection {
             logException(e);
         }
         clearPooledUStatements();
-        forgetServerHandles();
-    }
-
-    void forgetServerHandles() {
-        if (deferred_close_handle != null) {
-            deferred_close_handle.clear();
-        }
+        deferred_close_handle.clear();
     }
 
     /* Bumped whenever a server stream session may start or end, so an upload in progress can tell its

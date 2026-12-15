@@ -1195,7 +1195,7 @@ public class CUBRIDResultSet implements ResultSet {
         try {
             len = x.read(value);
         } catch (IOException e) {
-            throw con.createCUBRIDException(CUBRIDJDBCErrorCode.ioexception_in_stream, null);
+            throw con.createCUBRIDException(CUBRIDJDBCErrorCode.ioexception_in_stream, e);
         }
 
         if (len == -1) {

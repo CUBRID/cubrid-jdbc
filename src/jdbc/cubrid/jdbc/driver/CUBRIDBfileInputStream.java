@@ -90,7 +90,7 @@ class CUBRIDBfileInputStream extends InputStream {
             System.arraycopy(buf, 0, b, off, buf.length);
             read_len = buf.length;
         } catch (SQLException e) {
-            throw new IOException(e.getMessage());
+            throw new IOException(e.getMessage(), e);
         }
 
         lob_pos += read_len;

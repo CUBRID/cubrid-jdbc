@@ -310,7 +310,7 @@ public final class UStream {
                 startOverAfterLostReply();
             } catch (Exception e) {
                 conn.logException(e);
-                conn.errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN);
+                conn.errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN, e);
             }
             return -1;
         }

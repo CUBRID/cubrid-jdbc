@@ -85,7 +85,7 @@ class CUBRIDCfileReader extends Reader {
             str.getChars(0, str.length(), cbuf, off);
             read_chars = str.length();
         } catch (SQLException e) {
-            throw new IOException(e.getMessage());
+            throw new IOException(e.getMessage(), e);
         }
 
         char_pos += read_chars;

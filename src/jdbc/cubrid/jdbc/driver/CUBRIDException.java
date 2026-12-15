@@ -57,17 +57,29 @@ public class CUBRIDException extends SQLException {
         }
     }
 
+    /**
+     * The error recorded in {@code error}, with the cause recorded there.
+     *
+     * @param error the recorded error
+     * @param t the failure that gives this exception its stack trace, or null
+     */
     public CUBRIDException(UError error, Throwable t) {
-        this(error.getErrorMsg(true), error.getJdbcErrorCode());
+        this(error);
         if (t != null) {
             setStackTrace(t.getStackTrace());
         }
     }
 
+    /**
+     * A driver error caused by {@code t}, which is kept as the cause.
+     *
+     * @param errCode the {@link CUBRIDJDBCErrorCode} driver error
+     * @param t the failure behind the error, or null
+     */
     public CUBRIDException(int errCode, Throwable t) {
         this(CUBRIDJDBCErrorCode.getMessage(errCode), errCode);
         if (t != null) {
-            setStackTrace(t.getStackTrace());
+            initCause(t);
         }
     }
 
@@ -75,6 +87,14 @@ public class CUBRIDException extends SQLException {
         this(CUBRIDJDBCErrorCode.getMessage(errCode), errCode);
     }
 
+    /**
+     * A driver error whose message is completed by {@code msg}. The failure is not kept as the
+     * cause, so the message is all the application gets of it.
+     *
+     * @param errCode the {@link CUBRIDJDBCErrorCode} driver error
+     * @param msg appended to the message for {@code errCode}
+     * @param t the failure, whose stack trace is kept, or null
+     */
     public CUBRIDException(int errCode, String msg, Throwable t) {
         this(CUBRIDJDBCErrorCode.getMessage(errCode) + msg, errCode);
         if (t != null) {

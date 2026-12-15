@@ -250,7 +250,7 @@ public abstract class UConnection {
     protected ConnectionProperties connectionProperties = new ConnectionProperties();
     protected CUBRIDConnection cubridcon;
 
-    protected Socket client;
+    protected volatile Socket client;
     protected UTimedDataInputStream input;
     protected DataOutputStream output;
     protected UOutputBuffer outBuffer;
@@ -274,6 +274,8 @@ public abstract class UConnection {
     private boolean isAutoCommitBySelf = false;
 
     protected volatile boolean isClosed = false;
+    /* Unlike isClosed, which a reconnect clears, nothing clears this. */
+    volatile boolean aborted = false;
 
     private int lastIsolationLevel;
     private int lastLockTimeout = LOCK_TIMEOUT_NOT_USED;
@@ -355,6 +357,29 @@ public abstract class UConnection {
         closeInternal();
     }
 
+    /**
+     * Closes the socket without this connection's lock, so a thread waiting for a reply fails at
+     * once. The connection does not reconnect afterwards.
+     */
+    public void abort() {
+        aborted = true;
+        isClosed = true;
+        Socket socket = client;
+        if (socket == null) {
+            return;
+        }
+        try {
+            socket.setSoLinger(true, 0);
+        } catch (IOException e) {
+            logException(e);
+        }
+        try {
+            socket.close();
+        } catch (IOException e) {
+            logException(e);
+        }
+    }
+
     // UFunctionCode.END_TRANSACTION
     public abstract void endTransaction(boolean type);
 
@@ -402,7 +427,7 @@ public abstract class UConnection {
             return null;
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             return null;
         }
         if (returnValue.getRecentError().getErrorCode() != UErrorCode.ER_NO_ERROR) {
@@ -436,7 +461,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
         return null;
     }
@@ -472,7 +497,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
         return CUBRIDIsolationLevel.TRAN_UNKNOWN_ISOLATION;
     }
@@ -510,7 +535,7 @@ public abstract class UConnection {
         } catch (IOException e) {
             logException(e);
             if (errorHandler.getErrorCode() != UErrorCode.ER_CONNECTION)
-                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             return null;
         }
 
@@ -573,7 +598,7 @@ public abstract class UConnection {
         } catch (IOException e) {
             logException(e);
             if (errorHandler.getErrorCode() != UErrorCode.ER_CONNECTION)
-                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             return null;
         }
         if (returnValue.getRecentError().getErrorCode() != UErrorCode.ER_NO_ERROR) {
@@ -646,7 +671,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
         return null;
     }
@@ -666,7 +691,7 @@ public abstract class UConnection {
             return;
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             return;
         }
     }
@@ -685,7 +710,7 @@ public abstract class UConnection {
             return;
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             return;
         }
     }
@@ -707,7 +732,7 @@ public abstract class UConnection {
         } catch (IOException e) {
             logException(e);
             if (errorHandler.getErrorCode() != UErrorCode.ER_CONNECTION)
-                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             return;
         }
     }
@@ -729,7 +754,7 @@ public abstract class UConnection {
         } catch (IOException e) {
             logException(e);
             if (errorHandler.getErrorCode() != UErrorCode.ER_CONNECTION)
-                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             return;
         }
     }
@@ -758,7 +783,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
     }
 
@@ -788,7 +813,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
         return 0;
     }
@@ -826,7 +851,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
 
         return null;
@@ -859,7 +884,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             errorHandler.setStackTrace(e.getStackTrace());
         } finally {
             skip_checkcas = false;
@@ -888,7 +913,7 @@ public abstract class UConnection {
                 return null;
             } catch (IOException e) {
                 logException(e);
-                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
                 errorHandler.setStackTrace(e.getStackTrace());
                 return null;
             }
@@ -901,7 +926,7 @@ public abstract class UConnection {
                 e.toUError(errorHandler);
             } catch (IOException e) {
                 logException(e);
-                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
                 errorHandler.setStackTrace(e.getStackTrace());
             }
         }
@@ -942,7 +967,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
     }
 
@@ -980,7 +1005,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
     }
 
@@ -1014,7 +1039,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
     }
 
@@ -1046,7 +1071,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
 
         return errorHandler.getJdbcErrorCode();
@@ -1086,7 +1111,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         } catch (Exception e) {
             logException(e);
             errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN);
@@ -1126,7 +1151,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         } catch (Exception e) {
             logException(e);
             errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN);
@@ -1169,7 +1194,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         } catch (Exception e) {
             logException(e);
             errorHandler.setErrorCode(UErrorCode.ER_UNKNOWN);
@@ -1312,7 +1337,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
 
         return numShard;
@@ -1598,7 +1623,7 @@ public abstract class UConnection {
     }
 
     public boolean isClosed() {
-        return isClosed;
+        return isClosed || aborted;
     }
 
     public boolean isErrorCommunication(int error) {
@@ -1658,7 +1683,7 @@ public abstract class UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
     }
 
@@ -1766,7 +1791,7 @@ public abstract class UConnection {
                 errorHandler.clear();
             } catch (IOException e) {
                 logException(e);
-                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             } catch (UJciException e) {
                 logException(e);
                 e.toUError(errorHandler);
@@ -1882,6 +1907,12 @@ public abstract class UConnection {
         deferred_close_handle.clear();
     }
 
+    private void failIfAborted() throws UJciException {
+        if (aborted) {
+            throw createJciException(UErrorCode.ER_IS_CLOSED);
+        }
+    }
+
     /* Bumped whenever a server stream session may start or end, so an upload in progress can tell its
      * session is gone instead of writing into one opened later (by a COPY, say). */
     private long streamSessionCount = 0;
@@ -1966,6 +1997,7 @@ public abstract class UConnection {
             return receive(headerTimeout);
         } catch (IOException e) {
             forgetStreamOpen();
+            failIfAborted();
             throw e;
         } catch (UJciException e) {
             if (e.getJciError() != UErrorCode.ER_DBMS) {
@@ -2088,6 +2120,7 @@ public abstract class UConnection {
     }
 
     protected void checkReconnect() throws IOException, UJciException {
+        failIfAborted();
         if (dbInfo == null) {
             dbInfo = createDBInfo(dbname, user, passwd, url);
         }

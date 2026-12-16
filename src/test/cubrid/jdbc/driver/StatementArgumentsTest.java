@@ -35,12 +35,15 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import cubrid.jdbc.jci.CUBRIDCommandType;
 import cubrid.jdbc.jci.StreamSocket;
 import cubrid.jdbc.jci.UConnection;
 import java.io.ByteArrayInputStream;
 import java.io.StringReader;
+import java.nio.ByteBuffer;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Statement;
 import org.junit.Test;
 
@@ -166,5 +169,35 @@ public final class StatementArgumentsTest {
                         SQLException.class,
                         () -> stmt.setCharacterStream(1, new StringReader(""), -1));
         assertEquals(CUBRIDJDBCErrorCode.negative_value_for_length, e.getErrorCode());
+    }
+
+    @Test
+    public void collectionThatCannotBeStoredIsRefusedWithItsClassName() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        CUBRIDConnection conn = new CUBRIDConnection(socket, "jdbc:cubrid:stream", "dba");
+        socket.replyNext(preparedInsertWithOneParameter());
+        CUBRIDPreparedStatement stmt =
+                (CUBRIDPreparedStatement) conn.prepareStatement("INSERT INTO t VALUES (?)");
+
+        SQLException e =
+                assertThrows(
+                        SQLFeatureNotSupportedException.class,
+                        () -> stmt.setCollection(1, new Object[] {"a"}));
+        assertEquals(CUBRIDJDBCErrorCode.not_supported, e.getErrorCode());
+        assertEquals("Not supported method - cannot store [Ljava.lang.Object;", e.getMessage());
+
+        stmt.setCollection(1, new String[] {"a"});
+        stmt.setCollection(1, null);
+    }
+
+    /** The PREPARE reply for an INSERT with one parameter: no result cache, no columns. */
+    private static byte[] preparedInsertWithOneParameter() {
+        return ByteBuffer.allocate(14)
+                .putInt(-1)
+                .put(CUBRIDCommandType.CUBRID_STMT_INSERT)
+                .putInt(1)
+                .put((byte) 0)
+                .putInt(0)
+                .array();
     }
 }

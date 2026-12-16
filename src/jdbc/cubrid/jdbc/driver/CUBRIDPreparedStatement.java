@@ -1089,8 +1089,8 @@ public class CUBRIDPreparedStatement extends CUBRIDStatement implements Prepared
      * @param parameterIndex the first parameter is 1, the second is 2, ...
      * @param x the parameter
      * @exception SQLException if <code>this</code> object is closed.
-     * @exception IllegalArgumentException if <code>x</code> is not <code>null</code> and all
-     *     attempts to cast <code>x</code> to one of the following types fail.<br>
+     * @exception SQLException if <code>x</code> is not <code>null</code> and all attempts to cast
+     *     <code>x</code> to one of the following types fail.<br>
      *     <code>Boolean[], Integer[], Short[], Byte[], Float[], Double[],
      * Date[], Time[], Timestamp[], String[], byte[][], CUBRIDOID[]</code>
      * @exception SQLException if <code>parameterIndex</code> is out of range.
@@ -1102,7 +1102,7 @@ public class CUBRIDPreparedStatement extends CUBRIDStatement implements Prepared
             u_stmt.bindCollection(parameterIndex - 1, x);
             error = u_stmt.getRecentError();
         }
-        checkBindError();
+        checkObjectBindError(x);
     }
 
     /**
@@ -1187,8 +1187,6 @@ public class CUBRIDPreparedStatement extends CUBRIDStatement implements Prepared
                 break;
             case UErrorCode.ER_BIND_INDEX:
                 throw con.createCUBRIDException(CUBRIDJDBCErrorCode.invalid_index, null);
-            case UErrorCode.ER_INVALID_ARGUMENT:
-                throw new IllegalArgumentException();
             default:
                 throw con.createCUBRIDException(error);
         }

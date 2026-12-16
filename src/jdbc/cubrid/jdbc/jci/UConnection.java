@@ -322,7 +322,7 @@ public abstract class UConnection {
 
         try {
             outBuffer.newRequest(output, UFunctionCode.CHECK_CAS);
-            send_recv_msg();
+            sendCheckCas();
         } catch (IOException e) {
             logException(e);
             return false;
@@ -338,12 +338,24 @@ public abstract class UConnection {
         try {
             outBuffer.newRequest(output, UFunctionCode.CHECK_CAS);
             outBuffer.addStringWithNull(msg);
-            send_recv_msg();
+            sendCheckCas();
         } catch (Exception e) {
             return false;
         }
 
         return true;
+    }
+
+    /*
+     * CHECK_CAS asks whether the CAS is still there. A reply that times out is an answer ("no"),
+     * so this request leaves the connection open.
+     */
+    private void sendCheckCas() throws UJciException, IOException {
+        byte prev_casinfo[] = casInfo;
+        exchange(0, false);
+        if (UJCIUtil.isConsoleDebug()) {
+            printCasInfo(prev_casinfo, casInfo);
+        }
     }
 
     // UFunctionCode.CON_CLOSE
@@ -1986,15 +1998,20 @@ public abstract class UConnection {
         return send_recv_msg(true);
     }
 
+    private UInputBuffer exchange(int headerTimeout) throws UJciException, IOException {
+        return exchange(headerTimeout, true);
+    }
+
     /*
      * Sends the request and takes the reply. A request that gets no whole reply clears the
      * STREAM_OPEN bit of the last one: the CAS that reported the stream may be gone, and the
      * stream with it. A server error is a reply, and its CAS info is the current one.
      */
-    private UInputBuffer exchange(int headerTimeout) throws UJciException, IOException {
+    private UInputBuffer exchange(int headerTimeout, boolean closeOnTimeout)
+            throws UJciException, IOException {
         try {
             outBuffer.sendData();
-            return receive(headerTimeout);
+            return receive(headerTimeout, closeOnTimeout);
         } catch (IOException e) {
             forgetStreamOpen();
             failIfAborted();
@@ -2025,19 +2042,41 @@ public abstract class UConnection {
         }
     }
 
-    private UInputBuffer receive(int headerTimeout) throws UJciException, IOException {
+    private UInputBuffer receive(int headerTimeout, boolean closeOnTimeout)
+            throws UJciException, IOException {
         int networkTimeout = this.networkTimeout;
-        if (networkTimeout <= 0) {
-            return new UInputBuffer(input, this, headerTimeout, input.getTimeout());
-        }
-
         try {
-            return new UInputBuffer(input, this, networkTimeout, networkTimeout);
+            if (networkTimeout > 0) {
+                return new UInputBuffer(input, this, networkTimeout, networkTimeout);
+            }
+            return new UInputBuffer(input, this, headerTimeout, input.getTimeout());
         } catch (SocketTimeoutException e) {
-            clientSocketClose();
-            isClosed = true;
-            throw createJciException(UErrorCode.ER_NETWORK_TIMEOUT);
+            if (networkTimeout > 0) {
+                closeAfterTimeout();
+                throw createJciException(UErrorCode.ER_NETWORK_TIMEOUT);
+            }
+            if (!closeOnTimeout) {
+                throw e;
+            }
+            closeAfterTimeout();
+            throw createTimeoutException(e);
+        } catch (UJciException e) {
+            if (closeOnTimeout && e.getJciError() == UErrorCode.ER_TIMEOUT) {
+                closeAfterTimeout();
+            }
+            throw e;
         }
+    }
+
+    private void closeAfterTimeout() {
+        clientSocketClose();
+        isClosed = true;
+    }
+
+    UJciException createTimeoutException(SocketTimeoutException cause) {
+        UJciException e = createJciException(UErrorCode.ER_TIMEOUT);
+        e.initCause(cause);
+        return e;
     }
 
     UUrlCache getUrlCache() {

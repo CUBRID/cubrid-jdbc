@@ -665,7 +665,7 @@ public class CUBRIDConnection implements Connection {
     }
 
     protected void autoCommit() throws SQLException {
-        /* After a network timeout or abort, let statements close instead of failing to commit. */
+        /* After a timeout or abort, let statements close instead of failing to commit. */
         if (isPhysicalConnectionClosed()) {
             return;
         }
@@ -679,7 +679,7 @@ public class CUBRIDConnection implements Connection {
     }
 
     protected void autoRollback() throws SQLException {
-        /* After a network timeout or abort, keep the caller's error, not a failed rollback. */
+        /* After a timeout or abort, keep the caller's error, not a failed rollback. */
         if (isPhysicalConnectionClosed()) {
             return;
         }

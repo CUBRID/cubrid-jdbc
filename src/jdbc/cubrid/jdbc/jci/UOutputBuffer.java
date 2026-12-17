@@ -586,11 +586,12 @@ class UOutputBuffer {
                 }
             case UUType.U_TYPE_BLOB:
             case UUType.U_TYPE_CLOB:
-                if (!(value instanceof byte[])) {
+                if (!(value instanceof UStatement.InternalLobContent)) {
                     throw u_con.createJciException(UErrorCode.ER_TYPE_CONVERSION);
                 }
                 /* a counted NUL after it, as after a string: no bytes at all would be a NULL */
-                return addBytes(Arrays.copyOf((byte[]) value, ((byte[]) value).length + 1));
+                byte[] content = ((UStatement.InternalLobContent) value).bytes;
+                return addBytes(Arrays.copyOf(content, content.length + 1));
             case UUType.U_TYPE_INTERNAL_BLOB_UPLOAD:
             case UUType.U_TYPE_INTERNAL_CLOB_UPLOAD:
                 if (!(value instanceof byte[])) {

@@ -92,7 +92,7 @@ public class CUBRIDException extends SQLException {
     }
 
     /* As notSupported(), with a reason saying what in particular was refused. */
-    static SQLFeatureNotSupportedException notSupported(String reason) {
+    public static SQLFeatureNotSupportedException notSupported(String reason) {
         return new SQLFeatureNotSupportedException(
                 CUBRIDJDBCErrorCode.getMessage(CUBRIDJDBCErrorCode.not_supported) + reason,
                 null,

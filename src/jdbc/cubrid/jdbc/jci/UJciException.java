@@ -85,6 +85,12 @@ public class UJciException extends Exception {
         serverErrIndicator = indicator;
     }
 
+    /* The refusal of a value whose class has no DB type. */
+    static UJciException cannotStore(Object value) {
+        return new UJciException(
+                UErrorCode.ER_INVALID_ARGUMENT, "cannot store " + value.getClass().getName());
+    }
+
     void toUError(UError error) {
         error.setStackTrace(getStackTrace());
         if (jciErrCode == UErrorCode.ER_DBMS) {

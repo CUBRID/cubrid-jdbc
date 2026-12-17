@@ -90,11 +90,11 @@ public class CUBRIDOIDImpl implements CUBRIDOID {
         checkIsOpen();
 
         if (attrNames == null || values == null) {
-            throw new IllegalArgumentException();
+            throw new CUBRIDException(CUBRIDJDBCErrorCode.invalid_value);
         }
 
         if (attrNames.length != values.length) {
-            throw new IllegalArgumentException();
+            throw new CUBRIDException(CUBRIDJDBCErrorCode.invalid_value);
         }
 
         UConnection u_con = cur_con.getUConnection();
@@ -165,7 +165,7 @@ public class CUBRIDOIDImpl implements CUBRIDOID {
         checkIsOpen();
 
         if (attrName == null) {
-            throw new IllegalArgumentException();
+            throw new CUBRIDException(CUBRIDJDBCErrorCode.invalid_column_name);
         }
 
         UConnection u_con = cur_con.getUConnection();
@@ -181,7 +181,7 @@ public class CUBRIDOIDImpl implements CUBRIDOID {
         checkIsOpen();
 
         if (attrName == null) {
-            throw new IllegalArgumentException();
+            throw new CUBRIDException(CUBRIDJDBCErrorCode.invalid_column_name);
         }
 
         UConnection u_con = cur_con.getUConnection();
@@ -198,7 +198,7 @@ public class CUBRIDOIDImpl implements CUBRIDOID {
         checkIsOpen();
 
         if (attrName == null) {
-            throw new IllegalArgumentException();
+            throw new CUBRIDException(CUBRIDJDBCErrorCode.invalid_column_name);
         }
 
         UConnection u_con = cur_con.getUConnection();
@@ -215,7 +215,7 @@ public class CUBRIDOIDImpl implements CUBRIDOID {
         checkIsOpen();
 
         if (attrName == null) {
-            throw new IllegalArgumentException();
+            throw new CUBRIDException(CUBRIDJDBCErrorCode.invalid_column_name);
         }
 
         UConnection u_con = cur_con.getUConnection();
@@ -231,7 +231,7 @@ public class CUBRIDOIDImpl implements CUBRIDOID {
         checkIsOpen();
 
         if (attrName == null) {
-            throw new IllegalArgumentException();
+            throw new CUBRIDException(CUBRIDJDBCErrorCode.invalid_column_name);
         }
 
         UConnection u_con = cur_con.getUConnection();
@@ -277,10 +277,9 @@ public class CUBRIDOIDImpl implements CUBRIDOID {
 
     public static CUBRIDOID getNewInstance(CUBRIDConnection con, String oidStr)
             throws SQLException {
-        if (con == null || oidStr == null) {
-            throw new IllegalArgumentException();
+        if (con == null || oidStr == null || !oidStr.startsWith("@")) {
+            throw new CUBRIDException(CUBRIDJDBCErrorCode.invalid_value);
         }
-        if (oidStr.charAt(0) != '@') throw new IllegalArgumentException();
         StringTokenizer oidStringArray = new StringTokenizer(oidStr, "|");
         try {
             int page = Integer.parseInt(oidStringArray.nextToken().substring(1));
@@ -298,8 +297,8 @@ public class CUBRIDOIDImpl implements CUBRIDOID {
             bOID[7] = ((byte) ((vol >>> 0) & 0xFF));
 
             return new CUBRIDOIDImpl(con, bOID);
-        } catch (NoSuchElementException e) {
-            throw new IllegalArgumentException();
+        } catch (NoSuchElementException | NumberFormatException e) {
+            throw new CUBRIDException(CUBRIDJDBCErrorCode.invalid_value);
         }
     }
 
@@ -326,7 +325,7 @@ public class CUBRIDOIDImpl implements CUBRIDOID {
                 close();
                 throw new CUBRIDException(CUBRIDJDBCErrorCode.oid_closed);
             case UErrorCode.ER_INVALID_ARGUMENT:
-                throw new IllegalArgumentException();
+                throw CUBRIDException.notSupported(" - " + error.getErrorMsg(false));
             default:
                 throw new CUBRIDException(error);
         }

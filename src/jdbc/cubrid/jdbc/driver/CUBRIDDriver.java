@@ -178,7 +178,17 @@ public class CUBRIDDriver implements Driver {
             return connectUri(url, info, urlMode);
         }
 
-        return connect(url, info, null);
+        return connectClassic(url, info, null);
+    }
+
+    /* The JDK refuses an invalid port with a runtime exception. */
+    private Connection connectClassic(String url, Properties info, String userUrl)
+            throws SQLException {
+        try {
+            return connect(url, info, userUrl);
+        } catch (IllegalArgumentException e) {
+            throw new CUBRIDException(CUBRIDJDBCErrorCode.invalid_url, e.getMessage(), e);
+        }
     }
 
     /**
@@ -424,7 +434,7 @@ public class CUBRIDDriver implements Driver {
 
         // Single-node URI URL: connect through the classic path with the rewritten colon-delimited
         // URL, reporting the URI URL so JDBC errors / CAS show the form the user wrote.
-        return connect(uriSingleToClassicUrl(url), info, uriSingleLogUrl(url, info));
+        return connectClassic(uriSingleToClassicUrl(url), info, uriSingleLogUrl(url, info));
     }
 
     /**

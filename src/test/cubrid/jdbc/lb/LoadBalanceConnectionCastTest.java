@@ -39,6 +39,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import cubrid.jdbc.driver.CUBRIDConnection;
+import cubrid.jdbc.driver.CUBRIDJDBCErrorCode;
 import cubrid.jdbc.lb.config.Endpoint;
 import cubrid.jdbc.lb.config.EndpointTopology;
 import cubrid.jdbc.lb.connection.SimpleEndpointConnManager;
@@ -187,6 +188,21 @@ public final class LoadBalanceConnectionCastTest {
     }
 
     @Test
+    public void copyLoaderIsRefusedWithANamedError() throws Exception {
+        LoadBalanceConnection conn = boundEx();
+
+        try {
+            conn.getCopyLoader();
+            fail("getCopyLoader() must be refused, not run against the null inherited socket");
+        } catch (SQLException expected) {
+            assertEquals(CUBRIDJDBCErrorCode.not_supported, expected.getErrorCode());
+            assertTrue(
+                    "the message must name the refused API: " + expected.getMessage(),
+                    expected.getMessage().contains("getCopyLoader()"));
+        }
+    }
+
+    @Test
     public void isShardDoesNotReachTheNullInheritedSocket() throws Exception {
         LoadBalanceConnection conn = boundEx();
         try {
@@ -257,10 +273,10 @@ public final class LoadBalanceConnectionCastTest {
      * as a NullPointerException in the field.
      *
      * <p>The stream calls ({@code streamInit}, {@code streamData}, {@code streamEnd}, {@code
-     * streamAbort}) are called only by driver-internal code: the COPY loader, which this connection
-     * refuses, and the LOB upload, on the physical connection {@code createClob()} and {@code
-     * createBlob()} hand out, which is the write leg's here. So is {@code getStreamSessionCount}:
-     * only that upload calls it, on its own connection.
+     * streamAbort}) and {@code executeForStream(String)} are called only by driver-internal code:
+     * the COPY loader, which this connection refuses, and the LOB upload, on the physical
+     * connection {@code createClob()} and {@code createBlob()} hand out, which is the write leg's
+     * here. So is {@code getStreamSessionCount}: only that upload calls it, on its own connection.
      *
      * <p>{@code keepSeqReader}, {@code touchSeqReader} and {@code dropSeqReader} do reach this
      * object: a Blob or Clob read through it is owned by it ({@code claimValueObjectOwnership}).
@@ -290,8 +306,9 @@ public final class LoadBalanceConnectionCastTest {
                 "[closeConnection(), createCUBRIDException(UError),"
                         + " createCUBRIDException(int, String, Throwable),"
                         + " createCUBRIDException(int, Throwable), dropSeqReader(Closeable),"
-                        + " getStreamSessionCount(), isSavepointTopologySupported(),"
-                        + " isSchemaSupported(), keepSeqReader(Closeable), prepare(String, byte),"
+                        + " executeForStream(String), getStreamSessionCount(),"
+                        + " isSavepointTopologySupported(), isSchemaSupported(),"
+                        + " keepSeqReader(Closeable), prepare(String, byte),"
                         + " removeStatement(Statement), streamAbort(), streamData(byte[]),"
                         + " streamData(byte[], int, int), streamEnd(), streamInit(int, byte[]),"
                         + " touchSeqReader(Closeable)]",

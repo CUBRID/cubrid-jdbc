@@ -1234,6 +1234,25 @@ public class CUBRIDConnection implements Connection {
         return u_con.getStreamSessionCount();
     }
 
+    /*
+     * Runs a statement that takes its data from the driver, such as COPY ... FROM STDIN, asking for
+     * the stream it opens: the CAS gives up a stream an execute opens without asking.
+     */
+    void executeForStream(String sql) throws SQLException {
+        try (Statement st = createStatement()) {
+            ((CUBRIDStatement) st).executeUpdateForStream(sql);
+        }
+    }
+
+    /**
+     * Returns a loader for COPY ... FROM STDIN on this connection, which runs the statement, sends
+     * the source in chunks and ends the upload in one call.
+     */
+    public synchronized CUBRIDCopyLoader getCopyLoader() throws SQLException {
+        checkIsOpen();
+        return new CUBRIDCopyLoader(this);
+    }
+
     public synchronized int getShardId() {
         int lastShardId;
 

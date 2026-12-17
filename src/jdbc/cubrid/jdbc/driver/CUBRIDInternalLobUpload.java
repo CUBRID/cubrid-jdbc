@@ -59,7 +59,7 @@ import java.util.Set;
  * Uploads a BLOB/CLOB bind value through the connection's stream session; {@link #finish()} ends
  * the stream and hands back the upload token a statement binds. A value of at most {@link
  * UInternalLobBatch#VALUE_MAX} bytes opens no stream: the statement binds its content ({@link
- * #content()}).
+ * #content()}), unless it holds too much already ({@link #uploadContent()}).
  *
  * <p>A value read from an InputStream or Reader is sent as it is read. A Blob or Clob made by
  * {@link CUBRIDConnection#createBlob()} or {@link CUBRIDConnection#createClob()} is held (up to one
@@ -258,6 +258,13 @@ class CUBRIDInternalLobUpload {
             return null;
         }
         return (chunk == null) ? new byte[0] : Arrays.copyOf(chunk, filled);
+    }
+
+    /* Streams a finished value that opened no stream (content ()) after all, and returns its token. */
+    synchronized long uploadContent() throws SQLException {
+        finished = false;
+        start();
+        return finish();
     }
 
     synchronized void write(byte[] b, int off, int len) throws SQLException {

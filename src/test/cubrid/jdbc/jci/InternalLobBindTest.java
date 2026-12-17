@@ -55,6 +55,22 @@ public final class InternalLobBindTest {
                         UUType.U_TYPE_BLOB, new UStatement.InternalLobContent(new byte[0]), false));
     }
 
+    /** The content bound and batched counts toward one request, until it is replaced or cleared. */
+    @Test
+    public void contentIsCountedOverTheParametersAndTheBatch() throws Exception {
+        UBindParameter first = new UBindParameter(2, UConnection.DBMS_CUBRID);
+
+        first.setParameter(0, UUType.U_TYPE_BLOB, new UStatement.InternalLobContent(new byte[9]));
+        first.setParameter(1, UUType.U_TYPE_BLOB, new UStatement.InternalLobContent(new byte[5]));
+        assertEquals(14, first.lobContentBytes);
+        first.setParameter(0, UUType.U_TYPE_BLOB, new UStatement.InternalLobContent(new byte[2]));
+        assertEquals("replaced", 7, first.lobContentBytes);
+        first.setParameter(1, UUType.U_TYPE_STRING, "text");
+        assertEquals("another type", 2, first.lobContentBytes);
+        first.clear();
+        assertEquals(0, first.lobContentBytes);
+    }
+
     /**
      * An updatable result set hands a BLOB/CLOB column a byte[]; updateCharacterStream's has lost
      * every character Latin-1 does not have, so it must not be stored.

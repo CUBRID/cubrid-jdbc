@@ -61,6 +61,8 @@ public class UBindParameter extends UParameter {
     long[] unsentUploads;
     /* per index, the token an execute sent; a CAS handover drops the statement that held it */
     long[] sentUploads;
+    /* the LOB content bound here; once batched, that of the sets batched before it too */
+    long lobContentBytes = 0;
 
     UBindParameter(int parameterNumber, byte dbmsType) {
         super(parameterNumber);
@@ -94,6 +96,7 @@ public class UBindParameter extends UParameter {
             values[i] = null;
             types[i] = UUType.U_TYPE_NULL;
         }
+        lobContentBytes = 0;
     }
 
     synchronized void close() {
@@ -107,11 +110,18 @@ public class UBindParameter extends UParameter {
     synchronized void setParameter(int index, byte bType, Object bValue) throws UJciException {
         if (index < 0 || index >= number) throw new UJciException(UErrorCode.ER_INVALID_ARGUMENT);
 
+        lobContentBytes += contentBytes(bValue) - contentBytes(values[index]);
         types[index] = bType;
         values[index] = bValue;
 
         isBinded[index] = true;
         paramMode[index] |= PARAM_MODE_IN;
+    }
+
+    private static int contentBytes(Object value) {
+        return (value instanceof UStatement.InternalLobContent)
+                ? ((UStatement.InternalLobContent) value).bytes.length
+                : 0;
     }
 
     void setOutParam(int index, int sqlType) throws UJciException {

@@ -77,6 +77,9 @@ public class UStatement implements AutoCloseable {
     private static final byte OLD_TRUE = -128, TRUE = 1, FALSE = 0;
     private static final int DEFAULT_FETCH_SIZE = 100;
 
+    /* what one request carries of small BLOB/CLOB values, in bytes: takesInternalLob () */
+    private static final int LOB_CONTENT_MAX = 16 * 1024 * 1024;
+
     private static final byte EXEC_FLAG_ASYNC = 0x01,
             EXEC_FLAG_QUERY_ALL = 0x02,
             EXEC_FLAG_QUERY_INFO = 0x04,
@@ -529,6 +532,19 @@ public class UStatement implements AutoCloseable {
         bindValue(index, UUType.U_TYPE_OBJECT, oid);
     }
 
+    /* Does a small BLOB/CLOB of this size still go with the statement? A request carries the content
+     * of a whole batch, so past LOB_CONTENT_MAX values are uploaded, as bigger ones are. */
+    public boolean takesInternalLob(int size) {
+        long bytes = (bindParameter == null) ? 0 : bindParameter.lobContentBytes;
+        return bytes + batchedLobContentBytes() + size <= LOB_CONTENT_MAX;
+    }
+
+    private long batchedLobContentBytes() {
+        return (batchParameter == null || batchParameter.isEmpty())
+                ? 0
+                : batchParameter.get(batchParameter.size() - 1).lobContentBytes;
+    }
+
     /* A BLOB/CLOB value small enough to go with the statement, as a string does. */
     public void bindInternalLob(int index, boolean blob, byte[] content) {
         bindValue(
@@ -614,6 +630,7 @@ public class UStatement implements AutoCloseable {
         if (batchParameter == null) {
             batchParameter = new ArrayList<UBindParameter>();
         }
+        bindParameter.lobContentBytes += batchedLobContentBytes();
         batchParameter.add(bindParameter);
 
         bindParameter = new UBindParameter(parameterNumber, relatedConnection.getDbmsType());

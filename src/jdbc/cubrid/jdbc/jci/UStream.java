@@ -31,6 +31,7 @@
 package cubrid.jdbc.jci;
 
 import java.io.IOException;
+import java.util.List;
 
 /*
  * The byte-stream requests of PROTOCOL_V13 (UFunctionCode.STREAM_*). An upload, opened by a
@@ -45,6 +46,9 @@ public final class UStream {
 
     /* The core bounds one download read by this, whatever was asked. */
     public static final int READ_MAX_CHUNK = 1024 * 1024;
+
+    /* The CAS takes at most this many tokens in one STREAM_UPLOAD_RELEASE. */
+    private static final int UPLOAD_RELEASE_MAX = 1024;
 
     /* The flags byte of INIT and the download requests, and the flags download replies carry. */
     public static final byte FLAG_RELEASE_AT_EOF = 0x01;
@@ -183,10 +187,17 @@ public final class UStream {
                         });
     }
 
-    /* A handle the server no longer has -- released at eof, on a failed read or with its
-     * transaction -- is not an error. */
+    /* A handle the server no longer has -- released at eof, on a failed read, with its
+     * transaction or with its CAS -- is not an error. A connection that has to reconnect lost
+     * them all, so the release is not sent. */
     // UFunctionCode.STREAM_RELEASE
     public int release(final long handle) {
+        synchronized (conn) {
+            if (conn.needReconnection && !conn.isClosed) {
+                conn.errorHandler = new UError(conn);
+                return 0;
+            }
+        }
         return (int)
                 request(
                         UFunctionCode.STREAM_RELEASE,
@@ -196,6 +207,30 @@ public final class UStream {
                             out.addByte(conn.getAutoCommit() ? (byte) 1 : (byte) 0);
                         },
                         UInputBuffer::getResCode);
+    }
+
+    /* Drops internal-LOB uploads a statement discarded before any execute sent them; the CAS keeps
+     * one an open statement binds. The tokens go UPLOAD_RELEASE_MAX to a request. */
+    // UFunctionCode.STREAM_UPLOAD_RELEASE
+    public int uploadRelease(final List<Long> tokens) {
+        synchronized (conn) {
+            int result = 0;
+            for (int from = 0; from < tokens.size() && result >= 0; from += UPLOAD_RELEASE_MAX) {
+                final List<Long> batch =
+                        tokens.subList(from, Math.min(tokens.size(), from + UPLOAD_RELEASE_MAX));
+                result =
+                        (int)
+                                request(
+                                        UFunctionCode.STREAM_UPLOAD_RELEASE,
+                                        out -> {
+                                            for (long token : batch) {
+                                                out.addLong(token);
+                                            }
+                                        },
+                                        UInputBuffer::getResCode);
+            }
+            return result;
+        }
     }
 
     /* The caller asks only for FLAG_RELEASE_AT_EOF. FLAG_AUTO_COMMIT follows the connection, so in
@@ -271,7 +306,7 @@ public final class UStream {
                 }
             } catch (IOException e) {
                 conn.logException(e);
-                conn.errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                conn.errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
                 startOverAfterLostReply();
             } catch (Exception e) {
                 conn.logException(e);

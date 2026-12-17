@@ -62,7 +62,17 @@ final class UDateTimeTzFields implements UDateTimeValue {
     }
 
     @Override
+    public String zeroDateText() {
+        String zero = fields.zeroDateText();
+        return zero == null ? null : zero + " " + timezone;
+    }
+
+    @Override
     public Object toSqlValue() {
+        String zero = zeroDateText();
+        if (zero != null) {
+            return zero;
+        }
         return CUBRIDTimestamptz.valueOf((CUBRIDTimestamp) fields.toSqlValue(), timezone);
     }
 

@@ -40,8 +40,6 @@
  */
 package cubrid.jdbc.jci;
 
-import cubrid.jdbc.driver.CUBRIDBlob;
-import cubrid.jdbc.driver.CUBRIDClob;
 import cubrid.jdbc.driver.CUBRIDOutResultSet;
 import cubrid.sql.CUBRIDOID;
 import cubrid.sql.CUBRIDTimestamptz;
@@ -60,7 +58,10 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.TimeZone;
 
 public class UStatement implements AutoCloseable {
@@ -136,11 +137,6 @@ public class UStatement implements AutoCloseable {
     private boolean isGeneratedKeys = false;
     private boolean streamRequested = false;
 
-    /*
-     * 3.0 private int resultset_index; private int resultset_index_flag;
-     * private UParameterInfo parameterInfo[]; private int pramNumber;
-     */
-
     public int result_cache_lifetime;
     private boolean result_cacheable = false;
     private UStmtCache stmt_cache;
@@ -212,11 +208,6 @@ public class UStatement implements AutoCloseable {
 
         if (commandTypeIs == CUBRIDCommandType.CUBRID_STMT_CALL_SP)
             columnNumber = parameterNumber + 1;
-
-        /*
-         * 3.0 resultset_index = 0; resultset_index_flag =
-         * java.sql.Statement.CLOSE_CURRENT_RESULT;
-         */
     }
 
     public void initToReuse() throws UJciException {
@@ -259,11 +250,6 @@ public class UStatement implements AutoCloseable {
         realFetched = false;
         isUpdatable = false;
         isClosed = false;
-
-        /*
-         * 3.0 resultset_index = 0; resultset_index_flag =
-         * java.sql.Statement.CLOSE_CURRENT_RESULT;
-         */
     }
 
     UStatement(
@@ -293,11 +279,6 @@ public class UStatement implements AutoCloseable {
         realFetched = false;
         isUpdatable = false;
         isClosed = false;
-
-        /*
-         * 3.0 resultset_index = 0; resultset_index_flag =
-         * java.sql.Statement.CLOSE_CURRENT_RESULT;
-         */
     }
 
     public UStatement(UConnection u_con, long id) throws UJciException, IOException {
@@ -548,11 +529,49 @@ public class UStatement implements AutoCloseable {
         bindValue(index, UUType.U_TYPE_OBJECT, oid);
     }
 
-    public void bindBlob(int index, Blob blob) {
-        bindValue(index, UUType.U_TYPE_BLOB, blob);
+    /* Each upload is made for one binding, so it is released if discarded before an execute. */
+    public void bindInternalLobUpload(int index, boolean blob, long token, long dataLength) {
+        InternalLobUpload v = internalLobUpload(blob, token, dataLength);
+        bindValue(index, v.type, v.marker);
+        if (errorHandler.getErrorCode() != UErrorCode.ER_NO_ERROR) {
+            relatedConnection.getStream().uploadRelease(Collections.singletonList(token));
+            return;
+        }
+        synchronized (bindParameter) {
+            bindParameter.unsentUploads[index] = token;
+        }
     }
 
-    public void bindClob(int index, Clob clob) {
+    /* the marker naming an internal LOB already streamed to the server */
+    public static final class InternalLobUpload {
+        final byte type;
+        final byte[] marker;
+
+        InternalLobUpload(byte type, byte[] marker) {
+            this.type = type;
+            this.marker = marker;
+        }
+    }
+
+    public static InternalLobUpload internalLobUpload(boolean blob, long token, long dataLength) {
+        String marker =
+                "@internal_lob_upload:"
+                        + (blob ? "B:" : "C:")
+                        + token
+                        + ":"
+                        + dataLength
+                        + ":"
+                        + (blob ? dataLength * 8 : dataLength);
+        return new InternalLobUpload(
+                blob ? UUType.U_TYPE_INTERNAL_BLOB_UPLOAD : UUType.U_TYPE_INTERNAL_CLOB_UPLOAD,
+                marker.getBytes(java.nio.charset.Charset.forName("US-ASCII")));
+    }
+
+    public void bindBfile(int index, Blob bfile) {
+        bindValue(index, UUType.U_TYPE_BFILE, bfile);
+    }
+
+    public void bindCfile(int index, Clob clob) {
         try {
             if (relatedConnection.getOracleStyleEmpltyString()
                     && clob != null
@@ -562,7 +581,7 @@ public class UStatement implements AutoCloseable {
         } catch (SQLException e) {
             relatedConnection.logException(e);
         }
-        bindValue(index, UUType.U_TYPE_CLOB, clob);
+        bindValue(index, UUType.U_TYPE_CFILE, clob);
     }
 
     public void addBatch() {
@@ -610,7 +629,7 @@ public class UStatement implements AutoCloseable {
             e.toUError(localError);
         } catch (IOException e) {
             relatedConnection.logException(e);
-            localError.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            localError.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
         return localError;
     }
@@ -619,6 +638,7 @@ public class UStatement implements AutoCloseable {
         errorHandler = new UError(relatedConnection);
         if (batchParameter == null) return;
         synchronized (batchParameter) {
+            releaseUnsentUploads(batchParameter);
             batchParameter.clear();
         }
     }
@@ -626,8 +646,40 @@ public class UStatement implements AutoCloseable {
     public synchronized void clearBind() {
         errorHandler = new UError(relatedConnection);
         if (bindParameter == null) return;
+        releaseUnsentUploads(Collections.singletonList(bindParameter));
         synchronized (bindParameter) {
             bindParameter.clear();
+        }
+    }
+
+    /* The application closes the statement: no execute will send its unsent uploads. */
+    public synchronized void releaseUnsentUploads() {
+        ArrayList<UBindParameter> bindings = new ArrayList<UBindParameter>();
+        if (bindParameter != null) bindings.add(bindParameter);
+        if (batchParameter != null) bindings.addAll(batchParameter);
+        releaseUnsentUploads(bindings);
+    }
+
+    /* An upload has no reference but its binding, so one no execute sent can go. With statement
+     * pooling a sent one goes too: the CAS keeps it while an open statement binds it. */
+    private void releaseUnsentUploads(List<UBindParameter> bindings) {
+        ArrayList<Long> tokens = new ArrayList<Long>();
+        for (UBindParameter b : bindings) {
+            synchronized (b) {
+                for (int i = 0; i < b.unsentUploads.length; i++) {
+                    if (b.unsentUploads[i] > 0) {
+                        tokens.add(b.unsentUploads[i]);
+                        b.unsentUploads[i] = 0;
+                    }
+                    if (b.sentUploads[i] > 0 && relatedConnection.brokerInfoStatementPooling()) {
+                        tokens.add(b.sentUploads[i]);
+                    }
+                    b.sentUploads[i] = 0;
+                }
+            }
+        }
+        if (!tokens.isEmpty()) {
+            relatedConnection.getStream().uploadRelease(tokens);
         }
     }
 
@@ -668,7 +720,7 @@ public class UStatement implements AutoCloseable {
         } catch (IOException e) {
             if (relatedConnection.isActive()) {
                 e.setStackTrace(e.getStackTrace());
-                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             }
         } finally {
             currentFirstCursor = cursorPosition = totalTupleNumber = fetchedTupleNumber = 0;
@@ -717,6 +769,10 @@ public class UStatement implements AutoCloseable {
         if (relatedConnection.isConnectedToCubrid() == false) {
             return;
         }
+        /* with a stream open the CAS refuses the close; the cursor goes when its statement runs again or closes */
+        if (relatedConnection.isStreamOpen()) {
+            return;
+        }
 
         try {
             UFunctionCode code = UFunctionCode.CURSOR_CLOSE;
@@ -728,7 +784,7 @@ public class UStatement implements AutoCloseable {
             e.toUError(errorHandler);
         } catch (IOException e) {
             relatedConnection.logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
     }
 
@@ -865,6 +921,10 @@ public class UStatement implements AutoCloseable {
             executeResult = Math.min(maxFetchSize, executeResult);
         }
         totalTupleNumber = executeResult;
+        if (batchParameter != null) {
+            /* the batch is dropped without being executed */
+            releaseUnsentUploads(batchParameter);
+        }
         batchParameter = null;
 
         // jdbc cache feature
@@ -907,6 +967,17 @@ public class UStatement implements AutoCloseable {
         synchronized (relatedConnection) {
             writeExecuteRequest(maxField, isScrollable, queryTimeout, cacheData);
             inBuffer = relatedConnection.send_recv_msg();
+        }
+        if (bindParameter != null) {
+            /* the CAS holds the uploads it bound now, and releases them with the statement */
+            synchronized (bindParameter) {
+                for (int i = 0; i < bindParameter.unsentUploads.length; i++) {
+                    if (bindParameter.unsentUploads[i] > 0) {
+                        bindParameter.sentUploads[i] = bindParameter.unsentUploads[i];
+                    }
+                }
+                Arrays.fill(bindParameter.unsentUploads, 0);
+            }
         }
 
         // cache reusable
@@ -997,7 +1068,7 @@ public class UStatement implements AutoCloseable {
             e.toUError(errorHandler);
         } catch (IOException e) {
             relatedConnection.logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
 
         if (relatedConnection.isErrorToReconnect(errorHandler.getJdbcErrorCode())) {
@@ -1017,7 +1088,7 @@ public class UStatement implements AutoCloseable {
                     e.toUError(errorHandler);
                 } catch (IOException e) {
                     relatedConnection.logException(e);
-                    errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                    errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
                 }
             }
         }
@@ -1037,7 +1108,7 @@ public class UStatement implements AutoCloseable {
                     e.toUError(errorHandler);
                 } catch (IOException e) {
                     relatedConnection.logException(e);
-                    errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                    errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
                 }
             }
         } while (loop
@@ -1056,8 +1127,17 @@ public class UStatement implements AutoCloseable {
                             ? UErrorCode.DBMS_ERROR_INDICATOR
                             : UErrorCode.CAS_ERROR_INDICATOR;
 
-            throw new UJciException(
-                    err.getErrorCode(), indicator, err.getJdbcErrorCode(), err.getErrorMsg(false));
+            UJciException e =
+                    new UJciException(
+                            err.getErrorCode(),
+                            indicator,
+                            err.getJdbcErrorCode(),
+                            err.getErrorMsg(false));
+            Throwable cause = err.getCause();
+            if (cause != null) {
+                e.initCause(cause);
+            }
+            throw e;
         }
 
         relatedConnection.pooled_ustmts.remove(tmp);
@@ -1177,7 +1257,7 @@ public class UStatement implements AutoCloseable {
         } catch (IOException e) {
             relatedConnection.logException(e);
             if (errorHandler.getErrorCode() != UErrorCode.ER_CONNECTION)
-                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
 
         if (relatedConnection.isErrorToReconnect(errorHandler.getJdbcErrorCode())) {
@@ -1197,7 +1277,7 @@ public class UStatement implements AutoCloseable {
                     e.toUError(errorHandler);
                 } catch (IOException e) {
                     relatedConnection.logException(e);
-                    errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                    errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
                 }
             }
         }
@@ -1217,7 +1297,7 @@ public class UStatement implements AutoCloseable {
                     e.toUError(errorHandler);
                 } catch (IOException e) {
                     relatedConnection.logException(e);
-                    errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+                    errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
                 }
             }
         } while (loop
@@ -1374,7 +1454,7 @@ public class UStatement implements AutoCloseable {
         return (tuples[cursorPosition - currentFirstCursor].getOid());
     }
 
-    public synchronized CUBRIDBlob getBlob(int index) {
+    public synchronized java.sql.Blob getBlob(int index) {
         errorHandler = new UError(relatedConnection);
 
         Object obj = beforeGetXXX(index);
@@ -1388,7 +1468,7 @@ public class UStatement implements AutoCloseable {
         return null;
     }
 
-    public synchronized CUBRIDClob getClob(int index) {
+    public synchronized java.sql.Clob getClob(int index) {
         errorHandler = new UError(relatedConnection);
 
         Object obj = beforeGetXXX(index);
@@ -1487,7 +1567,8 @@ public class UStatement implements AutoCloseable {
     public synchronized Date getDate(int index) {
         errorHandler = new UError(relatedConnection);
 
-        Object obj = beforeGetXXX(index);
+        /* the value as the server sent it: a zero date kept by convertToString is refused by it */
+        Object obj = beforeGetRaw(index);
         if (obj == null) return null;
 
         try {
@@ -1706,7 +1787,8 @@ public class UStatement implements AutoCloseable {
     public synchronized Time getTime(int index) {
         errorHandler = new UError(relatedConnection);
 
-        Object obj = beforeGetXXX(index);
+        /* the value as the server sent it: a zero date kept by convertToString is refused by it */
+        Object obj = beforeGetRaw(index);
         if (obj == null) return null;
 
         try {
@@ -1720,7 +1802,8 @@ public class UStatement implements AutoCloseable {
     public synchronized Timestamp getTimestamp(int index) {
         errorHandler = new UError(relatedConnection);
 
-        Object obj = beforeGetXXX(index);
+        /* the value as the server sent it: a zero date kept by convertToString is refused by it */
+        Object obj = beforeGetRaw(index);
         if (obj == null) return null;
 
         try {
@@ -1849,7 +1932,7 @@ public class UStatement implements AutoCloseable {
         } catch (IOException e) {
             relatedConnection.logException(e);
             cursorPosition = currentCursor;
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             return;
         }
 
@@ -1892,7 +1975,7 @@ public class UStatement implements AutoCloseable {
         } catch (IOException e) {
             relatedConnection.logException(e);
             closeInternal();
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             return false;
         }
 
@@ -2001,7 +2084,7 @@ public class UStatement implements AutoCloseable {
             e.toUError(errorHandler);
         } catch (IOException e) {
             relatedConnection.logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
     }
 
@@ -2060,7 +2143,7 @@ public class UStatement implements AutoCloseable {
             e.toUError(errorHandler);
         } catch (IOException e) {
             relatedConnection.logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         }
     }
 
@@ -2068,23 +2151,67 @@ public class UStatement implements AutoCloseable {
         return commandTypeIs;
     }
 
-    /*
-     * 3.0 synchronized public UParameterInfo[] getParameterInfo() {
-     * UInputBuffer inBuffer;
-     *
-     * errorHandler = new UError(); if (isClosed == true) {
-     * errorHandler.setErrorCode(UErrorCode.ER_IS_CLOSED); return null; } try {
-     * synchronized (relatedConnection) {
-     * outBuffer.newRequest(UFunctionCode.PARAMETER_INFO);
-     * outBuffer.addInt(serverHandler);
-     *
-     * inBuffer = relatedConnection.send_recv_msg(); }
-     *
-     * pramNumber = inBuffer.getResCode(); return readParameterInfo(); } catch
-     * (UJciException e) { e.toUError(errorHandler); } catch (IOException e) {
-     * errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION); } return null; }
-     * 3.0
-     */
+    private String[] getParameterNamesInternal() throws UJciException, IOException {
+        errorHandler.clear();
+        synchronized (relatedConnection) {
+            outBuffer.newRequest(UFunctionCode.PARAMETER_INFO);
+            outBuffer.addInt(serverHandler);
+            UInputBuffer inBuffer = relatedConnection.send_recv_msg();
+            return UParameterInfo.readNames(
+                    inBuffer, inBuffer.getResCode(), relatedConnection.getCharset());
+        }
+    }
+
+    public synchronized String[] getParameterNames() {
+        errorHandler = new UError(relatedConnection);
+        if (isClosed) {
+            if (relatedConnection.brokerInfoStatementPooling()) {
+                try {
+                    reset((byte) 0);
+                } catch (UJciException e) {
+                    e.toUError(errorHandler);
+                    return null;
+                }
+            } else {
+                errorHandler.setErrorCode(UErrorCode.ER_IS_CLOSED);
+                return null;
+            }
+        }
+
+        boolean isFirstRequestInTran = !relatedConnection.isActive();
+
+        try {
+            return getParameterNamesInternal();
+        } catch (UJciException e) {
+            relatedConnection.logException(e);
+            e.toUError(errorHandler);
+        } catch (IOException e) {
+            relatedConnection.logException(e);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
+        }
+
+        if (relatedConnection.isErrorToReconnect(errorHandler.getJdbcErrorCode())) {
+            if (!relatedConnection.isActive() || isFirstRequestInTran) {
+                if (!relatedConnection.brokerInfoReconnectWhenServerDown()
+                        || relatedConnection.isErrorCommunication(
+                                errorHandler.getJdbcErrorCode())) {
+                    relatedConnection.clientSocketClose();
+                }
+
+                try {
+                    reset((byte) 0);
+                    return getParameterNamesInternal();
+                } catch (UJciException e) {
+                    relatedConnection.logException(e);
+                    e.toUError(errorHandler);
+                } catch (IOException e) {
+                    relatedConnection.logException(e);
+                    errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
+                }
+            }
+        }
+        return null;
+    }
 
     public synchronized String getQueryplan() {
         String plan = null;
@@ -2115,7 +2242,7 @@ public class UStatement implements AutoCloseable {
         } catch (IOException e) {
             relatedConnection.logException(e);
             closeInternal();
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             return null;
         }
 
@@ -2154,7 +2281,7 @@ public class UStatement implements AutoCloseable {
         } catch (IOException e) {
             relatedConnection.logException(e);
             closeInternal();
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
             return false;
         }
 
@@ -2172,8 +2299,22 @@ public class UStatement implements AutoCloseable {
         }
 
         try {
+            ArrayList<Long> discarded = new ArrayList<Long>();
             synchronized (bindParameter) {
                 bindParameter.setParameter(index, type, data);
+                if (bindParameter.unsentUploads[index] > 0) {
+                    discarded.add(bindParameter.unsentUploads[index]);
+                }
+                /* a CAS handover may have dropped the statement that held a sent one */
+                if (bindParameter.sentUploads[index] > 0
+                        && relatedConnection.brokerInfoStatementPooling()) {
+                    discarded.add(bindParameter.sentUploads[index]);
+                }
+                bindParameter.unsentUploads[index] = 0;
+                bindParameter.sentUploads[index] = 0;
+            }
+            if (!discarded.isEmpty()) {
+                relatedConnection.getStream().uploadRelease(discarded);
             }
         } catch (UJciException e) {
             e.toUError(localError);
@@ -2248,7 +2389,7 @@ public class UStatement implements AutoCloseable {
             collectionByte = inBuffer.readByte();
             if ((byte) (collectionByte & MASK_TYPE_HAS_2_BYTES) == 0) {
                 /* legacy protocol : we expect only simple type here */
-                typeInfo[0] = collectionByte;
+                typeInfo[0] = relatedConnection.typeForBroker(collectionByte);
                 typeInfo[2] = 1;
             } else {
                 byte typeInfoColumn[];
@@ -2256,7 +2397,7 @@ public class UStatement implements AutoCloseable {
 
                 charset = (byte) (collectionByte & MASK_CHARSET_FROM_TYPE);
                 collectionByte = (byte) (collectionByte & MASK_COLLECTION_FROM_TYPE);
-                setType = inBuffer.readByte();
+                setType = relatedConnection.typeForBroker(inBuffer.readByte());
                 typeInfoColumn = UColumnInfo.confirmType(setType, collectionByte);
                 typeInfo[0] = typeInfoColumn[0];
                 typeInfo[1] = typeInfoColumn[1];
@@ -2351,6 +2492,7 @@ public class UStatement implements AutoCloseable {
                     originalType = (byte) (fetchedType.byteValue() & MASK_TYPE_FROM_SINGLE_BYTE);
                 }
 
+                originalType = relatedConnection.typeForBroker(originalType);
                 realType = UColumnInfo.confirmType(originalType, collectionFlags);
                 tuples[index].setAttribute(1, new Short((short) realType[0]));
         }
@@ -2430,7 +2572,10 @@ public class UStatement implements AutoCloseable {
             case UUType.U_TYPE_SEQUENCE:
                 {
                     CUBRIDArray aArray;
-                    aArray = new CUBRIDArray(inBuffer.readByte(), inBuffer.readInt());
+                    aArray =
+                            new CUBRIDArray(
+                                    relatedConnection.typeForBroker(inBuffer.readByte()),
+                                    inBuffer.readInt());
                     int baseType = aArray.getBaseType();
                     for (int i = 0; i < aArray.getLength(); i++) {
                         int eleSize = inBuffer.readInt();
@@ -2457,10 +2602,15 @@ public class UStatement implements AutoCloseable {
                 } else {
                     return new CUBRIDOutResultSet(relatedConnection, inBuffer.readLong());
                 }
+            case UUType.U_TYPE_BFILE:
+                return inBuffer.readBfile(dataSize, relatedConnection.cubridcon);
+            case UUType.U_TYPE_CFILE:
+                return inBuffer.readCfile(dataSize, relatedConnection.cubridcon);
             case UUType.U_TYPE_BLOB:
-                return inBuffer.readBlob(dataSize, relatedConnection.cubridcon);
+                /* arrives as a locator or inline content; only a server with internal LOBs sends it */
+                return inBuffer.readInternalBlob(dataSize, relatedConnection.cubridcon);
             case UUType.U_TYPE_CLOB:
-                return inBuffer.readClob(dataSize, relatedConnection.cubridcon);
+                return inBuffer.readInternalClob(dataSize, relatedConnection.cubridcon);
             case UUType.U_TYPE_NULL:
                 return null;
             default:
@@ -2537,6 +2687,7 @@ public class UStatement implements AutoCloseable {
                 collectionByte = (byte) (collectionByte & MASK_COLLECTION_FROM_TYPE);
                 type = inBuffer.readByte();
             }
+            type = relatedConnection.typeForBroker(type);
 
             scale = inBuffer.readShort();
             precision = inBuffer.readInt();
@@ -2593,17 +2744,6 @@ public class UStatement implements AutoCloseable {
     public int getServerHandle() {
         return serverHandler;
     }
-
-    /*
-     * 3.0 private UParameterInfo[] readParameterInfo() throws UJciException {
-     * byte mode; byte type; short scale; int precision;
-     *
-     * UParameterInfo localParameterInfo[] = new UParameterInfo[pramNumber]; for
-     * (int i=0; i < pramNumber ; i++) { mode = inBuffer.readByte(); type =
-     * inBuffer.readByte(); scale = inBuffer.readShort(); precision =
-     * inBuffer.readInt(); localParameterInfo[i] = new UParameterInfo(mode,
-     * type, scale, precision); } return localParameterInfo; }
-     */
 
     /*
      * public UStatementCacheData makeCacheData() { if (fetchedTupleNumber <

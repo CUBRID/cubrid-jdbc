@@ -42,6 +42,9 @@ interface UDateTimeValue {
     /* As toSqlValue, with a value that has no time zone of its own read in zone. */
     Object toSqlValue(TimeZone zone);
 
+    /* The zero date as toSqlValue shows it under convertToString, or null for any other value. */
+    String zeroDateText();
+
     /* Answers the java.sql value when o is one of these values, and o itself otherwise. */
     static Object sqlValueOf(Object o) {
         return o instanceof UDateTimeValue ? ((UDateTimeValue) o).toSqlValue() : o;

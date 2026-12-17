@@ -103,8 +103,10 @@ public enum UFunctionCode {
     STREAM_READ_OPEN(49),
     STREAM_READ(50),
     STREAM_RELEASE(51),
+    /* internal LOB: drops uploads no execute sent */
+    STREAM_UPLOAD_RELEASE(52),
 
-    LAST_FUNCTION_CODE(STREAM_RELEASE);
+    LAST_FUNCTION_CODE(STREAM_UPLOAD_RELEASE);
 
     private byte code;
 

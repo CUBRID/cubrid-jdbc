@@ -118,8 +118,12 @@ public class UClientSideConnection extends UConnection {
                 return;
             }
             setBeginTime();
-            checkReconnect();
+            /* Not checkReconnect(): getConnection keeps request_timeout for a login timeout. */
+            reconnectIfNeeded();
             endTransaction(true);
+            if (isClosed) {
+                throw new CUBRIDException(errorHandler);
+            }
         } catch (UJciException e) {
             clientSocketClose();
             e.toUError(errorHandler);
@@ -181,18 +185,41 @@ public class UClientSideConnection extends UConnection {
 
     @Override
     protected void checkReconnect() throws IOException, UJciException {
+        /* A timed-out reconnect closes only its new socket; the next request connects again. */
+        try {
+            reconnectIfNeeded();
+        } catch (SocketTimeoutException e) {
+            clientSocketClose();
+            throw createTimeoutException(e);
+        } catch (UJciException e) {
+            if (e.getJciError() == UErrorCode.ER_TIMEOUT) {
+                clientSocketClose();
+            }
+            throw e;
+        }
+    }
+
+    private void reconnectIfNeeded() throws IOException, UJciException {
         super.checkReconnect();
 
         if (getCASInfoStatus() == CAS_INFO_STATUS_INACTIVE && check_cas() == false) {
-            /* A network timeout in check_cas() closed the connection; do not reconnect. */
+            /* A network timeout or abort() closed the connection; do not reconnect. */
             if (isClosed) {
-                throw createJciException(UErrorCode.ER_NETWORK_TIMEOUT);
+                throw createJciException(
+                        aborted ? UErrorCode.ER_IS_CLOSED : UErrorCode.ER_NETWORK_TIMEOUT);
             }
             clientSocketClose();
         }
 
         if (needReconnection == true) {
-            reconnect();
+            try {
+                reconnect();
+            } catch (IOException | UJciException e) {
+                if (aborted) {
+                    throw createJciException(UErrorCode.ER_IS_CLOSED);
+                }
+                throw e;
+            }
             if (UJCIUtil.isSendAppInfo()) {
                 sendAppInfo();
             }
@@ -216,6 +243,9 @@ public class UClientSideConnection extends UConnection {
 
             do {
                 for (int hostId = 0; hostId < altHosts.size(); hostId++) {
+                    if (aborted) {
+                        throw createJciException(UErrorCode.ER_IS_CLOSED);
+                    }
                     /*
                      * if all hosts turn out to be unreachable, ignore host
                      * reachability and try one more time
@@ -289,6 +319,10 @@ public class UClientSideConnection extends UConnection {
                         connectionProperties.getSslMode(),
                         sslTrustStore(),
                         getTimeout(endTimestamp, timeout));
+        if (aborted) {
+            clientSocketClose();
+            throw createJciException(UErrorCode.ER_IS_CLOSED);
+        }
         output = new DataOutputStream(client.getOutputStream());
         connectDB(getTimeout(endTimestamp, timeout));
 
@@ -300,6 +334,13 @@ public class UClientSideConnection extends UConnection {
         client.setSoTimeout(socketTimeout(getNetworkTimeout()));
         needReconnection = false;
         isClosed = false;
+        /* After isClosed = false, not before: then either this sees aborted, or abort() sees the
+         * new client and closes it. */
+        if (aborted) {
+            clientSocketClose();
+            isClosed = true;
+            throw createJciException(UErrorCode.ER_IS_CLOSED);
+        }
 
         int isolationLevel = currentIsolationLevel();
         if (isolationLevel != CUBRIDIsolationLevel.TRAN_UNKNOWN_ISOLATION)
@@ -368,7 +409,7 @@ public class UClientSideConnection extends UConnection {
             e.toUError(errorHandler);
         } catch (IOException e) {
             logException(e);
-            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION);
+            errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         } catch (Exception e) {
             logException(e);
             errorHandler.setErrorMessage(UErrorCode.ER_UNKNOWN, e.getMessage());

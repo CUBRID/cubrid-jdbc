@@ -32,85 +32,57 @@
 package cubrid.jdbc.driver;
 
 import java.io.IOException;
-import java.io.Writer;
+import java.io.OutputStream;
 import java.sql.SQLException;
 
-class CUBRIDClobWriter extends Writer {
-    private CUBRIDClob clob;
-    private long char_pos;
+class CUBRIDBfileOutputStream extends OutputStream {
+    private CUBRIDBfile blob;
+    private long lob_pos;
 
-    CUBRIDClobWriter(CUBRIDClob clob, long pos) {
-        this.clob = clob;
-        char_pos = pos;
+    CUBRIDBfileOutputStream(CUBRIDBfile blob, long pos) {
+        this.blob = blob;
+        lob_pos = pos;
     }
 
     /*
-     * java.io.Writer interface
+     * java.io.OutputStream interface
      */
 
+    public synchronized void write(int b) throws IOException {
+        byte[] buf = new byte[1];
+        buf[0] = (byte) b;
+        write(buf, 0, 1);
+    }
+
     /*
-    public synchronized Writer append(CharSequence csq) throws IOException {
-    	write(csq.toString());
-    	return this;
+    public synchronized void write(byte[] b) throws IOException {
+    	write(b, 0, b.length);
     }
     */
 
-    /*
-    public synchronized Writer append(CharSequence csq, int start, int end)
-    		throws IOException {
-    	write(csq.subSequence(start, end).toString());
-    	return this;
-    }
-    */
+    public synchronized void write(byte[] b, int off, int len) throws IOException {
+        if (blob == null) {
+            throw new IOException();
+        }
 
-    /*
-    public synchronized Writer append(char c) throws IOException {
-    	write(0xffff & c);
-    	return this;
-    }
-    */
-
-    /*
-    public synchronized void write(int c) throws IOException {
-    	char[] cbuf = new char[1];
-    	cbuf[0] = (char) c;
-    	write(cbuf, 0, 1);
-    }
-    */
-
-    /*
-    public synchronized void write(char[] cbuf) throws IOException {
-    	write(cbuf, 0, cbuf.length);
-    }
-    */
-
-    /*
-    public synchronized void write(String str) throws IOException {
-    	write(str, 0, str.length());
-    }
-    */
-
-    public synchronized void write(String str, int off, int len) throws IOException {
-        if (clob == null) throw new IOException();
-        if (str == null) throw new NullPointerException();
-        if (off < 0 || len < 0 || off + len > str.length()) throw new IndexOutOfBoundsException();
+        if (b == null) throw new NullPointerException();
+        if (off < 0 || len < 0 || off + len > b.length) throw new IndexOutOfBoundsException();
 
         try {
-            char_pos += clob.setString(char_pos, str, off, len);
+            lob_pos += blob.setBytes(lob_pos, b, off, len);
         } catch (SQLException e) {
             throw new IOException(e.getMessage());
         }
     }
 
-    public synchronized void write(char[] cbuf, int off, int len) throws IOException {
-        write(new String(cbuf, off, len));
+    /*
+    public synchronized void flush() throws IOException {
     }
-
-    public synchronized void flush() throws IOException {}
+    */
 
     public synchronized void close() throws IOException {
         flush();
-        clob.removeFlushableStream(this);
-        clob = null;
+        blob.removeFlushableStream(this);
+        blob = null;
     }
 }

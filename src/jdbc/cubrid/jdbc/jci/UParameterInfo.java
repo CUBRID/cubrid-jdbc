@@ -1,5 +1,4 @@
 /*
- * Copyright (C) 2008 Search Solution Corporation.
  * Copyright (c) 2016 CUBRID Corporation.
  *
  * Redistribution and use in source and binary forms, with or without modification,
@@ -29,60 +28,19 @@
  *
  */
 
-package cubrid.jdbc.driver;
+package cubrid.jdbc.jci;
 
-import java.io.IOException;
-import java.io.OutputStream;
-import java.sql.SQLException;
+final class UParameterInfo {
+    private static final int BYTES_BEFORE_NAME = 1 + 2 + 2 + 4; // mode, type, scale, precision
 
-class CUBRIDClobOutputStream extends OutputStream {
-    private CUBRIDClob clob;
-    private long lob_pos;
+    private UParameterInfo() {}
 
-    CUBRIDClobOutputStream(CUBRIDClob clob, long pos) {
-        this.clob = clob;
-        lob_pos = pos;
-    }
-
-    /*
-     * java.io.OutputStream interface
-     */
-
-    public synchronized void write(int b) throws IOException {
-        byte[] buf = new byte[1];
-        buf[0] = (byte) b;
-        write(buf, 0, 1);
-    }
-
-    /*
-    public synchronized void write(byte[] b) throws IOException {
-    	write(b, 0, b.length);
-    }
-    */
-
-    public synchronized void write(byte[] b, int off, int len) throws IOException {
-        if (clob == null) {
-            throw new IOException();
+    static String[] readNames(UInputBuffer in, int count, String charset) throws UJciException {
+        String[] names = new String[count];
+        for (int i = 0; i < count; i++) {
+            in.readBytes(BYTES_BEFORE_NAME);
+            names[i] = in.readString(in.readInt(), charset);
         }
-
-        if (b == null) throw new NullPointerException();
-        if (off < 0 || len < 0 || off + len > b.length) throw new IndexOutOfBoundsException();
-
-        try {
-            lob_pos += clob.setBytes(lob_pos, b, off, len);
-        } catch (SQLException e) {
-            throw new IOException(e.getMessage());
-        }
-    }
-
-    /*
-    public synchronized void flush() throws IOException {
-    }
-    */
-
-    public synchronized void close() throws IOException {
-        flush();
-        clob.removeFlushableStream(this);
-        clob = null;
+        return names;
     }
 }

@@ -34,6 +34,9 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.SequenceInputStream;
+import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Vector;
@@ -53,6 +56,8 @@ public final class StreamSocket extends UConnection {
 
     private boolean autoCommit = true;
 
+    private IOException reconnectFailure;
+
     private String charset = "UTF-8";
 
     /**
@@ -68,12 +73,18 @@ public final class StreamSocket extends UConnection {
         output = new DataOutputStream(sent);
         outBuffer = new UOutputBuffer(this);
         deferred_close_handle = new Vector<Integer>();
+        pooled_ustmts = new Vector<UStatement>();
         report(additionalFlags);
     }
 
     /** The CAS info of the last reply: a transaction is open, with these additional flags. */
     public void report(final int additionalFlags) {
         casInfo = new byte[] {CAS_INFO_STATUS_ACTIVE, 0, 0, (byte) additionalFlags};
+    }
+
+    /** The CAS info of the last reply: no transaction is open, with these additional flags. */
+    public void reportOutOfTransaction(final int additionalFlags) {
+        casInfo = new byte[] {CAS_INFO_STATUS_INACTIVE, 0, 0, (byte) additionalFlags};
     }
 
     /** The CAS answers the next request with this server error, and the same CAS info. */
@@ -95,14 +106,121 @@ public final class StreamSocket extends UConnection {
         input = new UTimedDataInputStream(new ByteArrayInputStream(reply.array()), "cas", 0);
     }
 
+    /**
+     * As {@link #replyNext(byte[])}, the reply reporting a transaction open or not with these
+     * additional flags; the last reply's CAS info stays until the request reads it.
+     */
+    public void replyNext(final byte[] body, final boolean active, final int additionalFlags) {
+        byte[] last = casInfo;
+        if (active) {
+            report(additionalFlags);
+        } else {
+            reportOutOfTransaction(additionalFlags);
+        }
+        replyNext(body);
+        casInfo = last;
+    }
+
     /** The CAS is gone: the next request reads end of stream where its reply should be. */
     public void loseCas() {
         input = new UTimedDataInputStream(new ByteArrayInputStream(new byte[0]), "cas", 0);
     }
 
+    /** The connection breaks: reading the next reply fails with this exception. */
+    public void failNextReply(final IOException failure) {
+        input =
+                new UTimedDataInputStream(
+                        new InputStream() {
+                            @Override
+                            public int read() throws IOException {
+                                throw failure;
+                            }
+                        },
+                        "cas",
+                        0);
+    }
+
+    /**
+     * The CAS sends the header of the next reply and stops: the socket read for the body times out
+     * only after the driver's own read deadline of 1 ms has passed.
+     */
+    public void stallNextReplyBody() {
+        ByteBuffer header = ByteBuffer.allocate(8).putInt(4).put(casInfo);
+        InputStream silence =
+                new InputStream() {
+                    @Override
+                    public int read() throws IOException {
+                        try {
+                            Thread.sleep(50);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                        throw new SocketTimeoutException("Read timed out");
+                    }
+                };
+        input =
+                new UTimedDataInputStream(
+                        new SequenceInputStream(new ByteArrayInputStream(header.array()), silence),
+                        "cas",
+                        0,
+                        1);
+    }
+
+    /**
+     * As {@link #stallNextReplyBody()}, and the CAS answers the request sent again with result code
+     * 0, this body after it, and the same CAS info.
+     */
+    public void stallNextReplyBodyThenReply(final byte[] body) {
+        ByteBuffer header = ByteBuffer.allocate(8).putInt(4).put(casInfo);
+        ByteBuffer reply = ByteBuffer.allocate(8 + 4 + body.length);
+        reply.putInt(4 + body.length).put(casInfo).putInt(0).put(body);
+        final InputStream next = new ByteArrayInputStream(reply.array());
+        InputStream stallOnce =
+                new InputStream() {
+                    private boolean stalled;
+
+                    @Override
+                    public int read() throws IOException {
+                        if (stalled) {
+                            return next.read();
+                        }
+                        stalled = true;
+                        try {
+                            Thread.sleep(50);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                        throw new SocketTimeoutException("Read timed out");
+                    }
+                };
+        input =
+                new UTimedDataInputStream(
+                        new SequenceInputStream(
+                                new ByteArrayInputStream(header.array()), stallOnce),
+                        "cas",
+                        0,
+                        1);
+    }
+
+    /** The broker does not answer whether the CAS is still working on the next request. */
+    public void loseBroker() {
+        input =
+                new UTimedDataInputStream(new ByteArrayInputStream(new byte[0]), "cas", 0) {
+                    @Override
+                    public int read(byte[] b, int off, int len, int timeout) throws UJciException {
+                        throw new UJciException(UErrorCode.ER_TIMEOUT);
+                    }
+                };
+    }
+
     /** Whether the next request reconnects first. */
     public boolean reconnects() {
         return needReconnection;
+    }
+
+    /** Reconnecting fails with this exception, as when the new CAS breaks the connection. */
+    public void failReconnect(final IOException failure) {
+        reconnectFailure = failure;
     }
 
     /** Every request sent so far, as it went on the wire. */
@@ -129,7 +247,11 @@ public final class StreamSocket extends UConnection {
     }
 
     @Override
-    protected void checkReconnect() {}
+    protected void checkReconnect() throws IOException {
+        if (needReconnection && reconnectFailure != null) {
+            throw reconnectFailure;
+        }
+    }
 
     /** The broker reports the CAS alive. */
     @Override

@@ -2626,8 +2626,8 @@ public class LoadBalanceConnection extends CUBRIDConnection {
 
     /**
      * The COPY loader, refused. A stream lives on the one physical connection that opened it, and
-     * the work it does would pass this session's record of an open write transaction. COPY runs on a
-     * connection opened without load balancing.
+     * the work it does would pass this session's record of an open write transaction. COPY runs on
+     * a connection opened without load balancing.
      */
     @Override
     public CUBRIDCopyLoader getCopyLoader() throws SQLException {

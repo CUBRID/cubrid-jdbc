@@ -57,6 +57,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Locale;
 import java.util.TimeZone;
@@ -583,6 +584,13 @@ class UOutputBuffer {
                     }
                     return addOID((CUBRIDOID) value);
                 }
+            case UUType.U_TYPE_BLOB:
+            case UUType.U_TYPE_CLOB:
+                if (!(value instanceof byte[])) {
+                    throw u_con.createJciException(UErrorCode.ER_TYPE_CONVERSION);
+                }
+                /* a counted NUL after it, as after a string: no bytes at all would be a NULL */
+                return addBytes(Arrays.copyOf((byte[]) value, ((byte[]) value).length + 1));
             case UUType.U_TYPE_INTERNAL_BLOB_UPLOAD:
             case UUType.U_TYPE_INTERNAL_CLOB_UPLOAD:
                 if (!(value instanceof byte[])) {

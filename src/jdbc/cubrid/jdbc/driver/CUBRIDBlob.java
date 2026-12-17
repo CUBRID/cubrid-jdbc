@@ -32,6 +32,7 @@
 package cubrid.jdbc.driver;
 
 import cubrid.jdbc.jci.UGetTypeConvertedValue;
+import cubrid.jdbc.jci.UInternalLobBatch;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -53,6 +54,7 @@ public class CUBRIDBlob implements Blob {
     private byte[] internalLocator = null;
     private byte[] internalContent = null;
     private long internalLength = 0;
+    private UInternalLobBatch.Value small = null; // a stored value read whole
     private CUBRIDInternalLobUpload upload = null;
 
     /* where getBytes () can go on without starting over: its open stream, the position it delivers
@@ -72,7 +74,9 @@ public class CUBRIDBlob implements Blob {
     }
 
     /* read from a result set: the column carried a locator, not the content */
-    public CUBRIDBlob(CUBRIDConnection conn, long byteLength, byte[] locator) throws SQLException {
+    public CUBRIDBlob(
+            CUBRIDConnection conn, long byteLength, byte[] locator, UInternalLobBatch.Value small)
+            throws SQLException {
         if (conn == null || locator == null || byteLength < 0) {
             throw new CUBRIDException(CUBRIDJDBCErrorCode.invalid_value);
         }
@@ -80,6 +84,7 @@ public class CUBRIDBlob implements Blob {
         this.conn = conn;
         this.internalLocator = locator;
         this.internalLength = byteLength;
+        this.small = small;
     }
 
     /* a value with no storage behind it (a scalar function result, or other data read as a Blob) */
@@ -127,7 +132,7 @@ public class CUBRIDBlob implements Blob {
             length = (int) remaining;
         }
 
-        if (internalContent != null) {
+        if (wholeContent() != null) {
             InputStream in = getBinaryStream(pos, length);
             try {
                 return readBytes(in, length);
@@ -238,11 +243,12 @@ public class CUBRIDBlob implements Blob {
             throw CUBRIDException.notSupported();
         }
 
-        if (internalContent != null) {
-            int from = (int) Math.min(pos - 1, internalContent.length);
-            int avail = internalContent.length - from;
+        byte[] content = wholeContent();
+        if (content != null) {
+            int from = (int) Math.min(pos - 1, content.length);
+            int avail = content.length - from;
             int span = (length < avail) ? (int) length : avail;
-            return new java.io.ByteArrayInputStream(internalContent, from, span);
+            return new java.io.ByteArrayInputStream(content, from, span);
         }
 
         /* the server positions its own cursor, so the bytes before pos never cross the network;
@@ -297,6 +303,15 @@ public class CUBRIDBlob implements Blob {
         upload = null;
         internalLocator = null;
         internalContent = null;
+        small = null;
+    }
+
+    /* the content when it is here or a small stored value's, else null: the value is streamed */
+    private byte[] wholeContent() throws SQLException {
+        if (internalContent == null && small != null) {
+            return small.read(conn.getUConnection());
+        }
+        return internalContent;
     }
 
     private void checkFreed() throws SQLException {

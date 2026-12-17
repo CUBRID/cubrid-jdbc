@@ -529,6 +529,11 @@ public class UStatement implements AutoCloseable {
         bindValue(index, UUType.U_TYPE_OBJECT, oid);
     }
 
+    /* A BLOB/CLOB value small enough to go with the statement, as a string does. */
+    public void bindInternalLob(int index, boolean blob, byte[] content) {
+        bindValue(index, blob ? UUType.U_TYPE_BLOB : UUType.U_TYPE_CLOB, content);
+    }
+
     /* Each upload is made for one binding, so it is released if discarded before an execute. */
     public void bindInternalLobUpload(int index, boolean blob, long token, long dataLength) {
         InternalLobUpload v = internalLobUpload(blob, token, dataLength);

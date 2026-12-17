@@ -62,6 +62,7 @@ class UInputBuffer {
     private int resCode;
     private static final int CAS_INFO_SIZE = 4;
     private UConnection uconn;
+    private final UInternalLobBatch lobBatch = new UInternalLobBatch();
 
     UInputBuffer(UTimedDataInputStream relatedI, UConnection con)
             throws IOException, UJciException {
@@ -496,7 +497,8 @@ class UInputBuffer {
 
     /*
      * An internal LOB column carries a reference, not content: the value's byte length followed by the locator
-     * that names it.  The bytes are pulled afterwards over STREAM_READ_*, so nothing of the value is buffered here.
+     * that names it.  The bytes are pulled when they are read: those of small values together with the ones this
+     * reply brought after them (UInternalLobBatch), those of a bigger one over STREAM_READ_*.
      */
     CUBRIDBlob readInternalBlob(int dataSize, CUBRIDConnection conn) throws UJciException {
         try {
@@ -509,7 +511,7 @@ class UInputBuffer {
             }
             long byteLength = readLong();
             byte[] locator = readBytes(dataSize - 1 - 8);
-            return new CUBRIDBlob(conn, byteLength, locator);
+            return new CUBRIDBlob(conn, byteLength, locator, lobBatch.add(locator, byteLength));
         } catch (UJciException e) {
             throw e;
         } catch (Exception e) {
@@ -529,7 +531,8 @@ class UInputBuffer {
             }
             long byteLength = readLong();
             byte[] locator = readBytes(dataSize - 1 - 8);
-            return new CUBRIDClob(conn, byteLength, locator, charset);
+            return new CUBRIDClob(
+                    conn, byteLength, locator, charset, lobBatch.add(locator, byteLength));
         } catch (UJciException e) {
             throw e;
         } catch (Exception e) {

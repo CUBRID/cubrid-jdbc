@@ -31,6 +31,7 @@
 
 package cubrid.jdbc.driver;
 
+import cubrid.jdbc.jci.UInternalLobBatch;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -56,7 +57,9 @@ import java.util.Set;
 
 /**
  * Uploads a BLOB/CLOB bind value through the connection's stream session; {@link #finish()} ends
- * the stream and hands back the upload token a statement binds.
+ * the stream and hands back the upload token a statement binds. A value of at most {@link
+ * UInternalLobBatch#VALUE_MAX} bytes opens no stream: the statement binds its content ({@link
+ * #content()}).
  *
  * <p>A value read from an InputStream or Reader is sent as it is read. A Blob or Clob made by
  * {@link CUBRIDConnection#createBlob()} or {@link CUBRIDConnection#createClob()} is held (up to one
@@ -69,6 +72,8 @@ class CUBRIDInternalLobUpload {
     private static final int STREAM_KIND = 1;
     private static final int CONFIG_VERSION = 1;
     private static final int CHUNK_SIZE = 1024 * 1024;
+    /* what is read from the caller's stream at a time: made for each value, small ones too */
+    private static final int READ_SIZE = UInternalLobBatch.VALUE_MAX;
 
     private final CUBRIDConnection conn;
     private final boolean blob;
@@ -165,7 +170,7 @@ class CUBRIDInternalLobUpload {
     static CUBRIDInternalLobUpload fromStream(
             CUBRIDConnection conn, boolean blob, InputStream in, long length) throws SQLException {
         CUBRIDInternalLobUpload upload = new CUBRIDInternalLobUpload(conn, blob);
-        byte[] buf = new byte[CHUNK_SIZE];
+        byte[] buf = new byte[READ_SIZE];
         long read = 0;
         boolean done = false;
         try {
@@ -206,7 +211,7 @@ class CUBRIDInternalLobUpload {
         Writer w =
                 new OutputStreamWriter(
                         upload.outputStream(), Charset.forName(conn.getUConnection().getCharset()));
-        char[] buf = new char[CHUNK_SIZE / 4];
+        char[] buf = new char[READ_SIZE / 4];
         long read = 0;
         boolean done = false;
         try {
@@ -247,6 +252,14 @@ class CUBRIDInternalLobUpload {
         return finished;
     }
 
+    /* The bytes of a finished value that opened no stream, or null: its token is bound. */
+    synchronized byte[] content() {
+        if (held || started) {
+            return null;
+        }
+        return (chunk == null) ? new byte[0] : Arrays.copyOf(chunk, filled);
+    }
+
     synchronized void write(byte[] b, int off, int len) throws SQLException {
         if (off < 0 || len < 0 || len > b.length - off) {
             throw new IndexOutOfBoundsException();
@@ -257,11 +270,11 @@ class CUBRIDInternalLobUpload {
         if (length() > MAX_LENGTH - len) {
             throw conn.createCUBRIDException(CUBRIDJDBCErrorCode.invalid_value, null);
         }
-        if (!held) {
+        if (!held && length() + len > UInternalLobBatch.VALUE_MAX) {
             start();
         }
         while (len > 0) {
-            if (held && (chunk == null || filled + len > chunk.length)) {
+            if (!started && (chunk == null || filled + len > chunk.length)) {
                 /* grown as it fills, so many small held values stay small */
                 long size = Math.max(filled + (long) len, chunk == null ? 0 : 2L * chunk.length);
                 chunk =
@@ -294,11 +307,10 @@ class CUBRIDInternalLobUpload {
         if (finished) {
             return token;
         }
-        if (held) {
+        if (held || !started) {
             finished = true;
             return token;
         }
-        start();
         boolean done = false;
         try {
             if (filled > 0) {
@@ -386,10 +398,8 @@ class CUBRIDInternalLobUpload {
             conn.getUConnection().noteStreamSessionChange();
             session = conn.getStreamSessionCount();
         }
-        if (chunk == null) {
-            /* a held value keeps the bytes it has not spilled */
-            chunk = new byte[CHUNK_SIZE];
-        }
+        /* the bytes written before the value outgrew a content bind go with the first chunk */
+        chunk = (chunk == null) ? new byte[CHUNK_SIZE] : Arrays.copyOf(chunk, CHUNK_SIZE);
         started = true;
     }
 

@@ -32,7 +32,9 @@ package cubrid.jdbc.lb;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -47,10 +49,13 @@ import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLClientInfoException;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Properties;
 import org.junit.Test;
 
 public final class CompatibilityGapPreventionTest {
@@ -286,6 +291,43 @@ public final class CompatibilityGapPreventionTest {
         } catch (SQLException ex) {
             assertEquals(CUBRIDJDBCErrorCode.connection_closed, ex.getErrorCode());
         }
+    }
+
+    @Test
+    public void assertClientInfoIsEmptyAndRefusedAfterClose() throws Exception {
+        LoadBalanceConnection connection = new LoadBalanceConnection(LbTestSettings.defaults());
+        assertTrue(connection.getClientInfo().isEmpty());
+        assertNull(connection.getClientInfo("ApplicationName"));
+        connection.close();
+        SQLException ex = assertThrows(SQLException.class, () -> connection.getClientInfo());
+        assertEquals(CUBRIDJDBCErrorCode.connection_closed, ex.getErrorCode());
+        ex = assertThrows(SQLException.class, () -> connection.getClientInfo("ApplicationName"));
+        assertEquals(CUBRIDJDBCErrorCode.connection_closed, ex.getErrorCode());
+    }
+
+    @Test
+    public void assertSetClientInfoAfterCloseNamesThePropertiesLikeCore() throws Exception {
+        LoadBalanceConnection connection = new LoadBalanceConnection(LbTestSettings.defaults());
+        Properties properties = new Properties();
+        properties.setProperty("ApplicationName", "app");
+        properties.setProperty("ClientUser", "user");
+        connection.close();
+        SQLClientInfoException ex =
+                assertThrows(
+                        SQLClientInfoException.class,
+                        () -> connection.setClientInfo("ApplicationName", "app"));
+        assertEquals(CUBRIDJDBCErrorCode.connection_closed, ex.getErrorCode());
+        assertEquals(Collections.singleton("ApplicationName"), ex.getFailedProperties().keySet());
+        ex = assertThrows(SQLClientInfoException.class, () -> connection.setClientInfo(properties));
+        assertEquals(CUBRIDJDBCErrorCode.connection_closed, ex.getErrorCode());
+        assertEquals(properties.stringPropertyNames(), ex.getFailedProperties().keySet());
+    }
+
+    @Test
+    public void assertIsValidWithANegativeTimeoutIsRefusedLikeCore() throws Exception {
+        LoadBalanceConnection connection = new LoadBalanceConnection(LbTestSettings.defaults());
+        SQLException ex = assertThrows(SQLException.class, () -> connection.isValid(-1));
+        assertEquals(CUBRIDJDBCErrorCode.invalid_value, ex.getErrorCode());
     }
 
     private static void assertUnsupportedMessageStartsWithPrefix(

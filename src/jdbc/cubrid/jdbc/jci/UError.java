@@ -49,6 +49,7 @@ public class UError {
     private String errorMessage;
     private StackTraceElement[] stackTrace;
     private Throwable cause;
+    private Class<?> refusedValueClass;
 
     UError(UConnection c) {
         connection = c;
@@ -112,6 +113,7 @@ public class UError {
         serverErrorCode = object.serverErrorCode;
         stackTrace = object.stackTrace;
         cause = object.cause;
+        refusedValueClass = object.refusedValueClass;
     }
 
     synchronized void setDBError(int code, String message) {
@@ -119,6 +121,7 @@ public class UError {
         serverErrorCode = code;
         errorMessage = message;
         cause = null;
+        refusedValueClass = null;
     }
 
     synchronized void setErrorCode(int code) {
@@ -128,6 +131,7 @@ public class UError {
     synchronized void setErrorCode(int code, Throwable cause) {
         jciErrorCode = code;
         this.cause = cause;
+        refusedValueClass = null;
         if (code != UErrorCode.ER_NO_ERROR) {
             errorMessage = UErrorCode.codeToMessage(code);
         }
@@ -138,13 +142,23 @@ public class UError {
         errorMessage += ":" + addMessage;
     }
 
+    void setRefusedValue(int code, Class<?> type) {
+        setErrorCode(code);
+        refusedValueClass = type;
+    }
+
     void clear() {
         jciErrorCode = UErrorCode.ER_NO_ERROR;
         cause = null;
+        refusedValueClass = null;
     }
 
     public Throwable getCause() {
         return cause;
+    }
+
+    public Class<?> getRefusedValueClass() {
+        return refusedValueClass;
     }
 
     public void setStackTrace(StackTraceElement[] stackTrace) {

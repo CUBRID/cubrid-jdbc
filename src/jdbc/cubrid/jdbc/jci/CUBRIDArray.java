@@ -132,12 +132,16 @@ class CUBRIDArray {
     }
 
     CUBRIDArray(Object values) throws UJciException {
-        if ((values instanceof Object[]) && (((Object[]) values).length == 0))
-            baseType = UUType.U_TYPE_OBJECT;
-        else baseType = UUType.getObjArrBaseDBtype(values);
+        baseType = baseTypeOf(values);
         if (baseType == UUType.U_TYPE_NULL) throw new UJciException(UErrorCode.ER_INVALID_ARGUMENT);
         internalArray = (Object[]) ((Object[]) values).clone();
         length = ((Object[]) values).length;
+    }
+
+    static byte baseTypeOf(Object values) {
+        return (values instanceof Object[] && ((Object[]) values).length == 0)
+                ? UUType.U_TYPE_OBJECT
+                : UUType.getObjArrBaseDBtype(values);
     }
 
     Object getArray() {

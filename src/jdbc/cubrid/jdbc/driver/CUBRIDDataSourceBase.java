@@ -34,10 +34,13 @@ package cubrid.jdbc.driver;
 import java.io.PrintWriter;
 import java.net.InetAddress;
 import java.sql.SQLException;
+import java.util.logging.Logger;
 import javax.naming.Reference;
 import javax.naming.StringRefAddr;
 
 public class CUBRIDDataSourceBase {
+    private static final Logger PARENT_LOGGER = Logger.getLogger("cubrid.jdbc");
+
     // DataSource Standard Properties
     private String databaseName;
     private String dataSourceName;
@@ -92,6 +95,11 @@ public class CUBRIDDataSourceBase {
 
     public int getLoginTimeout() throws SQLException {
         return loginTimeout;
+    }
+
+    /* JDK 1.7 */
+    public Logger getParentLogger() {
+        return PARENT_LOGGER;
     }
 
     public String getDatabaseName() {

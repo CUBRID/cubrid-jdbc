@@ -301,18 +301,9 @@ public final class LbStatementApiIT {
             assertEquals(1, count);
             plainStatement.close();
 
-            try {
-                statement.setPoolable(true);
-                throw new AssertionError("Expected SQLException from setPoolable");
-            } catch (Exception expected) {
-                assertTrue(expected instanceof java.sql.SQLException);
-            }
-            try {
-                statement.isPoolable();
-                throw new AssertionError("Expected SQLException from isPoolable");
-            } catch (Exception expected) {
-                assertTrue(expected instanceof java.sql.SQLException);
-            }
+            assertFalse(statement.isPoolable());
+            statement.setPoolable(true);
+            assertTrue(statement.isPoolable());
 
             statement.cancel();
         } finally {

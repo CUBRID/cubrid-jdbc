@@ -145,8 +145,6 @@ public final class CommandCoverageFollowupTest {
         assertUnsupportedPrefix(connection, "createArrayOf");
         assertUnsupportedPrefix(connection, "createStruct");
         assertUnsupportedPrefix(connection, "setTypeMap");
-        assertUnsupportedPrefix(connection, "getClientInfo");
-        assertUnsupportedPrefix(connection, "getClientInfo(name)");
     }
 
     /**
@@ -177,10 +175,6 @@ public final class CommandCoverageFollowupTest {
                 connection.createArrayOf("V", new Object[] {"x"});
             } else if ("createStruct".equals(api)) {
                 connection.createStruct("S", new Object[] {Integer.valueOf(1)});
-            } else if ("getClientInfo".equals(api)) {
-                connection.getClientInfo();
-            } else if ("getClientInfo(name)".equals(api)) {
-                connection.getClientInfo("ApplicationName");
             } else {
                 connection.setTypeMap(null);
             }

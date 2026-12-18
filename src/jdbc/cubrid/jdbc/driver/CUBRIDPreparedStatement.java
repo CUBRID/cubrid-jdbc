@@ -385,6 +385,7 @@ public class CUBRIDPreparedStatement extends CUBRIDStatement implements Prepared
         checkBindError();
     }
 
+    @Override
     public synchronized void setAsciiStream(int parameterIndex, InputStream x, int length)
             throws SQLException {
         checkIsOpen();
@@ -395,7 +396,7 @@ public class CUBRIDPreparedStatement extends CUBRIDStatement implements Prepared
         }
 
         if (length < 0) {
-            throw new IllegalArgumentException();
+            throw con.createCUBRIDException(CUBRIDJDBCErrorCode.negative_value_for_length, null);
         }
 
         byte[] value = new byte[length];
@@ -421,6 +422,7 @@ public class CUBRIDPreparedStatement extends CUBRIDStatement implements Prepared
         throw CUBRIDException.notSupported();
     }
 
+    @Override
     public synchronized void setBinaryStream(int parameterIndex, InputStream x, int length)
             throws SQLException {
         checkIsOpen();
@@ -431,7 +433,7 @@ public class CUBRIDPreparedStatement extends CUBRIDStatement implements Prepared
         }
 
         if (length < 0) {
-            throw new IllegalArgumentException();
+            throw con.createCUBRIDException(CUBRIDJDBCErrorCode.negative_value_for_length, null);
         }
 
         byte[] value = new byte[length];
@@ -472,6 +474,7 @@ public class CUBRIDPreparedStatement extends CUBRIDStatement implements Prepared
         }
     }
 
+    @Override
     public synchronized void setObject(int parameterIndex, Object x, int targetSqlType, int scale)
             throws SQLException {
         if (x == null) {
@@ -512,7 +515,7 @@ public class CUBRIDPreparedStatement extends CUBRIDStatement implements Prepared
             error = u_stmt.getRecentError();
         }
 
-        checkBindError();
+        checkObjectBindError(x);
     }
 
     public synchronized void setObject(int parameterIndex, Object x, int targetSqlType)
@@ -530,6 +533,7 @@ public class CUBRIDPreparedStatement extends CUBRIDStatement implements Prepared
         setObject(parameterIndex, x);
     }
 
+    @Override
     public synchronized void setObject(int parameterIndex, Object x) throws SQLException {
         if (x instanceof Blob) {
             setBlob(parameterIndex, (Blob) x);
@@ -546,7 +550,7 @@ public class CUBRIDPreparedStatement extends CUBRIDStatement implements Prepared
             u_stmt.bind(parameterIndex - 1, x);
             error = u_stmt.getRecentError();
         }
-        checkBindError();
+        checkObjectBindError(x);
     }
 
     /*
@@ -690,6 +694,7 @@ public class CUBRIDPreparedStatement extends CUBRIDStatement implements Prepared
         }
     }
 
+    @Override
     public synchronized void setCharacterStream(int parameterIndex, Reader reader, int length)
             throws SQLException {
         checkIsOpen();
@@ -700,7 +705,7 @@ public class CUBRIDPreparedStatement extends CUBRIDStatement implements Prepared
         }
 
         if (length < 0) {
-            throw new IllegalArgumentException();
+            throw con.createCUBRIDException(CUBRIDJDBCErrorCode.negative_value_for_length, null);
         }
 
         char[] value = new char[length];
@@ -1093,8 +1098,8 @@ public class CUBRIDPreparedStatement extends CUBRIDStatement implements Prepared
      * @param parameterIndex the first parameter is 1, the second is 2, ...
      * @param x the parameter
      * @exception SQLException if <code>this</code> object is closed.
-     * @exception IllegalArgumentException if <code>x</code> is not <code>null</code> and all
-     *     attempts to cast <code>x</code> to one of the following types fail.<br>
+     * @exception SQLException if <code>x</code> is not <code>null</code> and all attempts to cast
+     *     <code>x</code> to one of the following types fail.<br>
      *     <code>Boolean[], Integer[], Short[], Byte[], Float[], Double[],
      * Date[], Time[], Timestamp[], String[], byte[][], CUBRIDOID[]</code>
      * @exception SQLException if <code>parameterIndex</code> is out of range.
@@ -1106,7 +1111,7 @@ public class CUBRIDPreparedStatement extends CUBRIDStatement implements Prepared
             u_stmt.bindCollection(parameterIndex - 1, x);
             error = u_stmt.getRecentError();
         }
-        checkBindError();
+        checkObjectBindError(x);
     }
 
     /**
@@ -1191,11 +1196,16 @@ public class CUBRIDPreparedStatement extends CUBRIDStatement implements Prepared
                 break;
             case UErrorCode.ER_BIND_INDEX:
                 throw con.createCUBRIDException(CUBRIDJDBCErrorCode.invalid_index, null);
-            case UErrorCode.ER_INVALID_ARGUMENT:
-                throw new IllegalArgumentException();
             default:
                 throw con.createCUBRIDException(error);
         }
+    }
+
+    private void checkObjectBindError(Object x) throws SQLException {
+        if (error.getErrorCode() == UErrorCode.ER_INVALID_ARGUMENT) {
+            throw CUBRIDException.notSupported(CUBRIDException.cannotStoreMessage(x.getClass()));
+        }
+        checkBindError();
     }
 
     /* JDK 1.6 */

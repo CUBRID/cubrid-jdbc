@@ -58,6 +58,8 @@ public final class StreamSocket extends UConnection {
 
     private IOException reconnectFailure;
 
+    private IllegalArgumentException reconnectRefusal;
+
     /**
      * @param protocolVersion the protocol version the CAS reported at connect
      * @param additionalFlags the additional-flag byte of the CAS's last reply
@@ -221,6 +223,15 @@ public final class StreamSocket extends UConnection {
         reconnectFailure = failure;
     }
 
+    /**
+     * The CAS is lost, and reconnecting throws this before it reaches the network, as the JDK does
+     * for an alternative host whose port no host can have.
+     */
+    public void refuseReconnect(final IllegalArgumentException refusal) {
+        needReconnection = true;
+        reconnectRefusal = refusal;
+    }
+
     /** Every request sent so far, as it went on the wire. */
     public byte[] sent() {
         return sent.toByteArray();
@@ -238,6 +249,9 @@ public final class StreamSocket extends UConnection {
     protected void checkReconnect() throws IOException {
         if (needReconnection && reconnectFailure != null) {
             throw reconnectFailure;
+        }
+        if (needReconnection && reconnectRefusal != null) {
+            throw reconnectRefusal;
         }
     }
 

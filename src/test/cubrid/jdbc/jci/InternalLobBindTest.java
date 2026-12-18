@@ -63,6 +63,7 @@ public final class InternalLobBindTest {
         first.setParameter(0, UUType.U_TYPE_BLOB, new UStatement.InternalLobContent(new byte[9]));
         first.setParameter(1, UUType.U_TYPE_BLOB, new UStatement.InternalLobContent(new byte[5]));
         assertEquals(14, first.lobContentBytes);
+        assertEquals("what binding index 0 again replaces", 5, first.lobContentBytesBut(0));
         first.setParameter(0, UUType.U_TYPE_BLOB, new UStatement.InternalLobContent(new byte[2]));
         assertEquals("replaced", 7, first.lobContentBytes);
         first.setParameter(1, UUType.U_TYPE_STRING, "text");

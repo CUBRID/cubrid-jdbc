@@ -118,6 +118,13 @@ public class UBindParameter extends UParameter {
         paramMode[index] |= PARAM_MODE_IN;
     }
 
+    /* the LOB content bound here but at index */
+    synchronized long lobContentBytesBut(int index) {
+        return (index >= 0 && index < number)
+                ? lobContentBytes - contentBytes(values[index])
+                : lobContentBytes;
+    }
+
     private static int contentBytes(Object value) {
         return (value instanceof UStatement.InternalLobContent)
                 ? ((UStatement.InternalLobContent) value).bytes.length

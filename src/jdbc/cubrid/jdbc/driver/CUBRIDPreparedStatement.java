@@ -779,7 +779,7 @@ public class CUBRIDPreparedStatement extends CUBRIDStatement implements Prepared
             throws SQLException {
         long token = upload.finish();
         byte[] content = upload.content();
-        if (content != null && !u_stmt.takesInternalLob(content.length)) {
+        if (content != null && !u_stmt.takesInternalLob(parameterIndex - 1, content.length)) {
             token = upload.uploadContent();
             content = null;
         }

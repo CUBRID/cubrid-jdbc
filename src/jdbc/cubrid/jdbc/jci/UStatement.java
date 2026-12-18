@@ -532,10 +532,11 @@ public class UStatement implements AutoCloseable {
         bindValue(index, UUType.U_TYPE_OBJECT, oid);
     }
 
-    /* Does a small BLOB/CLOB of this size still go with the statement? A request carries the content
-     * of a whole batch, so past LOB_CONTENT_MAX values are uploaded, as bigger ones are. */
-    public boolean takesInternalLob(int size) {
-        long bytes = (bindParameter == null) ? 0 : bindParameter.lobContentBytes;
+    /* Does a small BLOB/CLOB of this size still go with the statement, in place of what is bound at
+     * index? A request carries the content of a whole batch, so past LOB_CONTENT_MAX values are
+     * uploaded, as bigger ones are. */
+    public boolean takesInternalLob(int index, int size) {
+        long bytes = (bindParameter == null) ? 0 : bindParameter.lobContentBytesBut(index);
         return bytes + batchedLobContentBytes() + size <= LOB_CONTENT_MAX;
     }
 

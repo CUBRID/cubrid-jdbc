@@ -256,7 +256,7 @@ public final class UStream {
                                     in -> {
                                         for (int i = 0; i < contents.length; i++) {
                                             int size = in.readInt();
-                                            if (size > values.get(i).length) {
+                                            if (size >= 0 && size != values.get(i).length) {
                                                 throw conn.createJciException(
                                                         UErrorCode.ER_COMMUNICATION);
                                             }

@@ -2557,10 +2557,11 @@ public class UStatement implements AutoCloseable {
         size = size - typeInfo[2];
         fetchedSize += size;
 
-        return (readData(inBuffer, localType, size, charsetName));
+        return (readData(inBuffer, localType, size, charsetName, index));
     }
 
-    private Object readData(UInputBuffer inBuffer, int dataType, int dataSize, String charsetName)
+    private Object readData(
+            UInputBuffer inBuffer, int dataType, int dataSize, String charsetName, int column)
             throws UJciException {
         switch (dataType) {
             case UUType.U_TYPE_CHAR:
@@ -2618,7 +2619,12 @@ public class UStatement implements AutoCloseable {
                             aArray.setElement(
                                     i,
                                     UDateTimeValue.sqlValueOf(
-                                            readData(inBuffer, baseType, eleSize, charsetName)));
+                                            readData(
+                                                    inBuffer,
+                                                    baseType,
+                                                    eleSize,
+                                                    charsetName,
+                                                    column)));
                     }
                     return aArray;
                 }
@@ -2642,9 +2648,9 @@ public class UStatement implements AutoCloseable {
                 return inBuffer.readCfile(dataSize, relatedConnection.cubridcon);
             case UUType.U_TYPE_BLOB:
                 /* arrives as a locator or inline content; only a server with internal LOBs sends it */
-                return inBuffer.readInternalBlob(dataSize, relatedConnection.cubridcon);
+                return inBuffer.readInternalBlob(dataSize, relatedConnection.cubridcon, column);
             case UUType.U_TYPE_CLOB:
-                return inBuffer.readInternalClob(dataSize, relatedConnection.cubridcon);
+                return inBuffer.readInternalClob(dataSize, relatedConnection.cubridcon, column);
             case UUType.U_TYPE_NULL:
                 return null;
             default:

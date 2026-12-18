@@ -45,25 +45,53 @@ public final class InternalLobBatchTest {
     private static final byte[] LOCATOR_A = {'a'};
     private static final byte[] LOCATOR_B = {'b'};
 
-    /** Reading a value brings the ones fetched after it; one fetched before it waits. */
+    /** Reading on asks for twice as many values as the last request; reading out of order, one. */
     @Test
-    public void oneRequestBringsTheValuesAfterTheOneRead() throws Exception {
+    public void readingOnAsksForMoreAndReadingElsewhereForOne() throws Exception {
         StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
         UInternalLobBatch batch = new UInternalLobBatch();
-        UInternalLobBatch.Value before = batch.add(new byte[] {'0'}, 1);
-        UInternalLobBatch.Value a = batch.add(LOCATOR_A, 2);
-        UInternalLobBatch.Value b = batch.add(LOCATOR_B, 0);
+        UInternalLobBatch.Value[] v = new UInternalLobBatch.Value[7];
+        for (int i = 0; i < v.length; i++) {
+            v[i] = batch.add(new byte[] {(byte) ('0' + i)}, 1);
+        }
 
-        socket.replyNext(
-                ByteBuffer.allocate(4 + 2 + 4).putInt(2).put(new byte[] {5, 6}).putInt(0).array());
-        assertArrayEquals(new byte[] {5, 6}, a.read(socket));
+        assertEquals("the first alone", "0", readAsking(socket, v[0], 1));
+        assertEquals("read on", "12", readAsking(socket, v[1], 2));
         int sent = socket.sent().length;
-        assertArrayEquals(new byte[0], b.read(socket));
-        assertArrayEquals(new byte[] {5, 6}, a.read(socket));
-        assertEquals("both came with the first request", sent, socket.sent().length);
+        assertArrayEquals(new byte[] {1}, v[2].read(socket));
+        assertEquals("it came with the last request", sent, socket.sent().length);
+        assertEquals("read on again", "3456", readAsking(socket, v[3], 4));
 
-        socket.replyNext(ByteBuffer.allocate(4 + 1).putInt(1).put((byte) 9).array());
-        assertArrayEquals(new byte[] {9}, before.read(socket));
+        UInternalLobBatch other = new UInternalLobBatch();
+        for (int i = 0; i < v.length; i++) {
+            v[i] = other.add(new byte[] {(byte) ('0' + i)}, 1);
+        }
+        assertEquals("2", readAsking(socket, v[2], 1));
+        assertEquals("read elsewhere", "0", readAsking(socket, v[0], 1));
+        assertEquals("read on, up to one asked for", "1", readAsking(socket, v[1], 1));
+    }
+
+    /* reads v, the server giving each value asked for as one byte; returns the locators asked for */
+    private static String readAsking(StreamSocket socket, UInternalLobBatch.Value v, int count)
+            throws SQLException {
+        ByteBuffer reply = ByteBuffer.allocate(count * 5);
+        for (int i = 0; i < count; i++) {
+            reply.putInt(1).put((byte) i);
+        }
+        socket.replyNext(reply.array());
+        int from = socket.sent().length;
+        assertArrayEquals(new byte[] {0}, v.read(socket));
+        /* the request ends with the locators, each a length of 1 and a digit */
+        byte[] sent = socket.sent();
+        String asked = "";
+        for (int end = sent.length;
+                end - 5 >= from
+                        && ByteBuffer.wrap(sent, end - 5, 4).getInt() == 1
+                        && Character.isDigit(sent[end - 1]);
+                end -= 5) {
+            asked = (char) sent[end - 1] + asked;
+        }
+        return asked;
     }
 
     /** A value that is gone or not readable comes with size -1: a stream read then reports why. */
@@ -74,9 +102,24 @@ public final class InternalLobBatchTest {
         UInternalLobBatch.Value a = batch.add(LOCATOR_A, 3);
         UInternalLobBatch.Value b = batch.add(LOCATOR_B, 1);
 
-        socket.replyNext(ByteBuffer.allocate(4 + 4 + 1).putInt(-1).putInt(1).put((byte) 7).array());
+        socket.replyNext(ByteBuffer.allocate(4).putInt(-1).array());
         assertNull(a.read(socket));
+        socket.replyNext(ByteBuffer.allocate(4 + 1).putInt(1).put((byte) 7).array());
         assertArrayEquals(new byte[] {7}, b.read(socket));
+    }
+
+    /** Content of another size than the value's is refused. */
+    @Test
+    public void contentOfAnotherSizeIsRefused() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        UInternalLobBatch.Value a = new UInternalLobBatch().add(LOCATOR_A, 3);
+
+        socket.replyNext(ByteBuffer.allocate(4 + 2).putInt(2).put(new byte[] {1, 2}).array());
+        try {
+            a.read(socket);
+            fail("shorter than the value");
+        } catch (SQLException expected) {
+        }
     }
 
     /** A CAS that has no such request is asked once; every value is then read with a stream. */

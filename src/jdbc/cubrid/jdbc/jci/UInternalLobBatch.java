@@ -36,27 +36,32 @@ import java.util.ArrayList;
 import java.util.List;
 
 /*
- * The small BLOB/CLOB values whose locators came in one fetch. When the content of one is read, the
- * values after it that were not read yet are asked for in the same request, with no stream.
+ * The small BLOB/CLOB values of one column whose locators came in one fetch. When the content of one
+ * is read, the next ones of the column that were not read yet are asked for in the same request, with
+ * no stream: as many as the application has been reading one after another, starting from the value
+ * alone.
  */
 public final class UInternalLobBatch {
     /* A value of at most this many bytes is read whole, and bound by its content: the server's
      * INTERNAL_LOB_NO_STREAM_MAX. */
     public static final int VALUE_MAX = 64 * 1024;
-    /* what one request takes: INTERNAL_LOB_READ_MAX_COUNT, INTERNAL_LOB_READ_MAX_BYTES */
+    /* what one request takes: INTERNAL_LOB_READ_MAX_COUNT, INTERNAL_LOB_READ_MAX_BYTES. The server may
+     * give fewer: the others are read with a stream, as a value it does not give. */
     private static final int COUNT_MAX = 1024;
     private static final int BYTES_MAX = 1024 * 1024;
 
     public static final class Value {
         final byte[] locator;
         final int length;
+        private final int index; // in the column's values
         private volatile byte[] content = null;
         private volatile UInternalLobBatch batch; // null once asked for, set after content
 
-        private Value(UInternalLobBatch batch, byte[] locator, int length) {
+        private Value(UInternalLobBatch batch, byte[] locator, int length, int index) {
             this.batch = batch;
             this.locator = locator;
             this.length = length;
+            this.index = index;
         }
 
         /* The content, or null when the server did not give it: it is then read with a stream. */
@@ -69,34 +74,40 @@ public final class UInternalLobBatch {
         }
     }
 
-    private final List<Value> waiting = new ArrayList<Value>(); // in fetch order
+    /* in fetch order, null once asked for */
+    private final List<Value> values = new ArrayList<Value>();
+    private int next = -1; // the value after those the last request asked for
+    private int window = 0; // how many the last request asked for
 
     /* Returns null for a value too big for a batch. */
     Value add(byte[] locator, long length) {
         if (length > VALUE_MAX) {
             return null;
         }
-        Value v = new Value(this, locator, (int) length);
-        waiting.add(v);
+        Value v = new Value(this, locator, (int) length, values.size());
+        values.add(v);
         return v;
     }
 
+    /* Reading on from where the last request ended asks for twice as many: reading all of them takes
+     * few requests, reading a few of them brings few values not read. */
     private synchronized void readFrom(Value first, UConnection conn) throws SQLException {
-        int from = waiting.indexOf(first);
-        if (from < 0) {
+        if (first.batch == null) {
             /* another thread's request brought it */
             return;
         }
-        int to = from;
+        window = (first.index == next) ? Math.min(window * 2, COUNT_MAX) : 1;
+        int to = first.index;
         int bytes = 0;
-        while (to < waiting.size() && to - from < COUNT_MAX) {
-            bytes += waiting.get(to).length;
-            if (to > from && bytes > BYTES_MAX) {
+        while (to < values.size() && to - first.index < window && values.get(to) != null) {
+            bytes += values.get(to).length;
+            if (to > first.index && bytes > BYTES_MAX) {
                 break;
             }
             to++;
         }
-        List<Value> asked = waiting.subList(from, to);
+        next = to;
+        List<Value> asked = new ArrayList<Value>(values.subList(first.index, to));
         byte[][] contents = new byte[asked.size()][];
         if (conn.getStream().readValues(asked, contents) < 0) {
             /* not the values' own errors: the request or its transaction failed */
@@ -106,7 +117,7 @@ public final class UInternalLobBatch {
             Value v = asked.get(i);
             v.content = contents[i];
             v.batch = null;
+            values.set(v.index, null);
         }
-        asked.clear();
     }
 }

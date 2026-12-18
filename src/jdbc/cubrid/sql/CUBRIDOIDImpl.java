@@ -78,7 +78,11 @@ public class CUBRIDOIDImpl implements CUBRIDOID {
         UStatement u_stmt = null;
         UConnection u_con = cur_con.getUConnection();
         synchronized (u_con) {
-            u_stmt = u_con.getByOID(this, attrNames);
+            try {
+                u_stmt = u_con.getByOID(this, attrNames);
+            } catch (IllegalArgumentException e) {
+                throw new CUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
         }
 
@@ -99,7 +103,11 @@ public class CUBRIDOIDImpl implements CUBRIDOID {
 
         UConnection u_con = cur_con.getUConnection();
         synchronized (u_con) {
-            u_con.putByOID(this, attrNames, values);
+            try {
+                u_con.putByOID(this, attrNames, values);
+            } catch (IllegalArgumentException e) {
+                throw new CUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
         }
 
@@ -111,7 +119,11 @@ public class CUBRIDOIDImpl implements CUBRIDOID {
 
         UConnection u_con = cur_con.getUConnection();
         synchronized (u_con) {
-            u_con.oidCmd(this, UConnection.DROP_BY_OID);
+            try {
+                u_con.oidCmd(this, UConnection.DROP_BY_OID);
+            } catch (IllegalArgumentException e) {
+                throw new CUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
         }
 
@@ -128,7 +140,11 @@ public class CUBRIDOIDImpl implements CUBRIDOID {
         Object instance_obj;
         UConnection u_con = cur_con.getUConnection();
         synchronized (u_con) {
-            instance_obj = u_con.oidCmd(this, UConnection.IS_INSTANCE);
+            try {
+                instance_obj = u_con.oidCmd(this, UConnection.IS_INSTANCE);
+            } catch (IllegalArgumentException e) {
+                throw new CUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
         }
 
@@ -142,7 +158,11 @@ public class CUBRIDOIDImpl implements CUBRIDOID {
 
         UConnection u_con = cur_con.getUConnection();
         synchronized (u_con) {
-            u_con.oidCmd(this, UConnection.GET_READ_LOCK_BY_OID);
+            try {
+                u_con.oidCmd(this, UConnection.GET_READ_LOCK_BY_OID);
+            } catch (IllegalArgumentException e) {
+                throw new CUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
         }
 
@@ -154,7 +174,11 @@ public class CUBRIDOIDImpl implements CUBRIDOID {
 
         UConnection u_con = cur_con.getUConnection();
         synchronized (u_con) {
-            u_con.oidCmd(this, UConnection.GET_WRITE_LOCK_BY_OID);
+            try {
+                u_con.oidCmd(this, UConnection.GET_WRITE_LOCK_BY_OID);
+            } catch (IllegalArgumentException e) {
+                throw new CUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
         }
 
@@ -170,7 +194,11 @@ public class CUBRIDOIDImpl implements CUBRIDOID {
 
         UConnection u_con = cur_con.getUConnection();
         synchronized (u_con) {
-            u_con.addElementToSet(this, attrName, value);
+            try {
+                u_con.addElementToSet(this, attrName, value);
+            } catch (IllegalArgumentException e) {
+                throw new CUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
         }
 
@@ -186,7 +214,11 @@ public class CUBRIDOIDImpl implements CUBRIDOID {
 
         UConnection u_con = cur_con.getUConnection();
         synchronized (u_con) {
-            u_con.dropElementInSet(this, attrName, value);
+            try {
+                u_con.dropElementInSet(this, attrName, value);
+            } catch (IllegalArgumentException e) {
+                throw new CUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
         }
 
@@ -203,7 +235,11 @@ public class CUBRIDOIDImpl implements CUBRIDOID {
 
         UConnection u_con = cur_con.getUConnection();
         synchronized (u_con) {
-            u_con.insertElementIntoSequence(this, attrName, index, value);
+            try {
+                u_con.insertElementIntoSequence(this, attrName, index, value);
+            } catch (IllegalArgumentException e) {
+                throw new CUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
         }
 
@@ -220,7 +256,11 @@ public class CUBRIDOIDImpl implements CUBRIDOID {
 
         UConnection u_con = cur_con.getUConnection();
         synchronized (u_con) {
-            u_con.putElementInSequence(this, attrName, index, value);
+            try {
+                u_con.putElementInSequence(this, attrName, index, value);
+            } catch (IllegalArgumentException e) {
+                throw new CUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
         }
 
@@ -236,7 +276,11 @@ public class CUBRIDOIDImpl implements CUBRIDOID {
 
         UConnection u_con = cur_con.getUConnection();
         synchronized (u_con) {
-            u_con.dropElementInSequence(this, attrName, index);
+            try {
+                u_con.dropElementInSequence(this, attrName, index);
+            } catch (IllegalArgumentException e) {
+                throw new CUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
         }
 
@@ -270,7 +314,11 @@ public class CUBRIDOIDImpl implements CUBRIDOID {
         UConnection u_con = cur_con.getUConnection();
         String tablename;
         synchronized (u_con) {
-            tablename = (String) u_con.oidCmd(this, UConnection.GET_CLASS_NAME_BY_OID);
+            try {
+                tablename = (String) u_con.oidCmd(this, UConnection.GET_CLASS_NAME_BY_OID);
+            } catch (IllegalArgumentException e) {
+                throw new CUBRIDException(u_con.createConnectError(e));
+            }
         }
         return tablename;
     }

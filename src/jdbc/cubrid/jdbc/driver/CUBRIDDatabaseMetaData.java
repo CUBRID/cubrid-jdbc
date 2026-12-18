@@ -143,7 +143,11 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
 
         String ver = null;
         synchronized (u_con) {
-            ver = u_con.getDatabaseProductVersion();
+            try {
+                ver = u_con.getDatabaseProductVersion();
+            } catch (IllegalArgumentException e) {
+                throw con.createCUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
         }
 
@@ -896,9 +900,13 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
 
         UStatement us = null;
         synchronized (u_con) {
-            us =
-                    u_con.getSchemaInfo(
-                            USchType.SCH_CLASS, tableNamePattern, null, (byte) 3, shard_id);
+            try {
+                us =
+                        u_con.getSchemaInfo(
+                                USchType.SCH_CLASS, tableNamePattern, null, (byte) 3, shard_id);
+            } catch (IllegalArgumentException e) {
+                throw con.createCUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
             switch (error.getErrorCode()) {
                 case UErrorCode.ER_NO_ERROR:
@@ -1039,7 +1047,13 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
 
         UStatement us = null;
         synchronized (u_con) {
-            us = u_con.getSchemaInfo(USchType.SCH_SCHEMAS, schemaPattern, null, (byte) 1, shard_id);
+            try {
+                us =
+                        u_con.getSchemaInfo(
+                                USchType.SCH_SCHEMAS, schemaPattern, null, (byte) 1, shard_id);
+            } catch (IllegalArgumentException e) {
+                throw con.createCUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
             switch (error.getErrorCode()) {
                 case UErrorCode.ER_NO_ERROR:
@@ -1168,13 +1182,17 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
             int flag = 0;
             if (tableNamePattern == null || containsWildcard(tableNamePattern)) flag |= 1;
             if (columnNamePattern == null || containsWildcard(columnNamePattern)) flag |= 2;
-            us =
-                    u_con.getSchemaInfo(
-                            USchType.SCH_ATTRIBUTE,
-                            tableNamePattern,
-                            columnNamePattern,
-                            (byte) flag,
-                            shard_id);
+            try {
+                us =
+                        u_con.getSchemaInfo(
+                                USchType.SCH_ATTRIBUTE,
+                                tableNamePattern,
+                                columnNamePattern,
+                                (byte) flag,
+                                shard_id);
+            } catch (IllegalArgumentException e) {
+                throw con.createCUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
             switch (error.getErrorCode()) {
                 case UErrorCode.ER_NO_ERROR:
@@ -1402,13 +1420,17 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
 
         UStatement us = null;
         synchronized (u_con) {
-            us =
-                    u_con.getSchemaInfo(
-                            USchType.SCH_ATTR_PRIVILEGE,
-                            table,
-                            columnNamePattern,
-                            (byte) 2,
-                            shard_id);
+            try {
+                us =
+                        u_con.getSchemaInfo(
+                                USchType.SCH_ATTR_PRIVILEGE,
+                                table,
+                                columnNamePattern,
+                                (byte) 2,
+                                shard_id);
+            } catch (IllegalArgumentException e) {
+                throw con.createCUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
             switch (error.getErrorCode()) {
                 case UErrorCode.ER_NO_ERROR:
@@ -1475,13 +1497,17 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
 
         UStatement us = null;
         synchronized (u_con) {
-            us =
-                    u_con.getSchemaInfo(
-                            USchType.SCH_CLASS_PRIVILEGE,
-                            tableNamePattern,
-                            null,
-                            (byte) 3,
-                            shard_id);
+            try {
+                us =
+                        u_con.getSchemaInfo(
+                                USchType.SCH_CLASS_PRIVILEGE,
+                                tableNamePattern,
+                                null,
+                                (byte) 3,
+                                shard_id);
+            } catch (IllegalArgumentException e) {
+                throw con.createCUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
             switch (error.getErrorCode()) {
                 case UErrorCode.ER_NO_ERROR:
@@ -1551,7 +1577,11 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
 
         UStatement us = null;
         synchronized (u_con) {
-            us = u_con.getSchemaInfo(USchType.SCH_CONSTRAIT, table, null, (byte) 2, shard_id);
+            try {
+                us = u_con.getSchemaInfo(USchType.SCH_CONSTRAIT, table, null, (byte) 2, shard_id);
+            } catch (IllegalArgumentException e) {
+                throw con.createCUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
             switch (error.getErrorCode()) {
                 case UErrorCode.ER_NO_ERROR:
@@ -1592,7 +1622,11 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
 
         UStatement us2 = null;
         synchronized (u_con) {
-            us2 = u_con.getSchemaInfo(USchType.SCH_ATTRIBUTE, table, null, (byte) 2, shard_id);
+            try {
+                us2 = u_con.getSchemaInfo(USchType.SCH_ATTRIBUTE, table, null, (byte) 2, shard_id);
+            } catch (IllegalArgumentException e) {
+                throw con.createCUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
             switch (error.getErrorCode()) {
                 case UErrorCode.ER_NO_ERROR:
@@ -1806,7 +1840,11 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
 
         UStatement us = null;
         synchronized (u_con) {
-            us = u_con.getSchemaInfo(USchType.SCH_PRIMARY_KEY, table, null, (byte) 3, shard_id);
+            try {
+                us = u_con.getSchemaInfo(USchType.SCH_PRIMARY_KEY, table, null, (byte) 3, shard_id);
+            } catch (IllegalArgumentException e) {
+                throw con.createCUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
             switch (error.getErrorCode()) {
                 case UErrorCode.ER_NO_ERROR:
@@ -1910,7 +1948,11 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
 
         UStatement us = null;
         synchronized (u_con) {
-            us = u_con.getSchemaInfo(type, table1, table2, (byte) 3, shard_id);
+            try {
+                us = u_con.getSchemaInfo(type, table1, table2, (byte) 3, shard_id);
+            } catch (IllegalArgumentException e) {
+                throw con.createCUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
             switch (error.getErrorCode()) {
                 case UErrorCode.ER_NO_ERROR:
@@ -2522,7 +2564,11 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
 
         UStatement us = null;
         synchronized (u_con) {
-            us = u_con.getSchemaInfo(USchType.SCH_CONSTRAIT, table, null, (byte) 2, shard_id);
+            try {
+                us = u_con.getSchemaInfo(USchType.SCH_CONSTRAIT, table, null, (byte) 2, shard_id);
+            } catch (IllegalArgumentException e) {
+                throw con.createCUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
             switch (error.getErrorCode()) {
                 case UErrorCode.ER_NO_ERROR:
@@ -2852,13 +2898,17 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
 
         UStatement us = null;
         synchronized (u_con) {
-            us =
-                    u_con.getSchemaInfo(
-                            USchType.SCH_DIRECT_SUPER_CLASS,
-                            tableNamePattern,
-                            null,
-                            (byte) 3,
-                            shard_id);
+            try {
+                us =
+                        u_con.getSchemaInfo(
+                                USchType.SCH_DIRECT_SUPER_CLASS,
+                                tableNamePattern,
+                                null,
+                                (byte) 3,
+                                shard_id);
+            } catch (IllegalArgumentException e) {
+                throw con.createCUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
             switch (error.getErrorCode()) {
                 case UErrorCode.ER_NO_ERROR:
@@ -2962,9 +3012,19 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
         }
 
         synchronized (u_con) {
-            UStatement us =
-                    u_con.getSchemaInfo(
-                            type, schemaPattern, namePattern, columnNamePattern, flag, shard_id);
+            UStatement us;
+            try {
+                us =
+                        u_con.getSchemaInfo(
+                                type,
+                                schemaPattern,
+                                namePattern,
+                                columnNamePattern,
+                                flag,
+                                shard_id);
+            } catch (IllegalArgumentException e) {
+                throw con.createCUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
             switch (error.getErrorCode()) {
                 case UErrorCode.ER_NO_ERROR:

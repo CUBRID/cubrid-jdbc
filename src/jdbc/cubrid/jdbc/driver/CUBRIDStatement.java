@@ -526,7 +526,11 @@ public class CUBRIDStatement implements Statement {
                     for (int i = 0; i < batchs.size(); i++) {
                         batch_querys[i] = (String) batchs.get(i);
                     }
-                    batch_results = u_con.batchExecute(batch_querys, query_timeout);
+                    try {
+                        batch_results = u_con.batchExecute(batch_querys, query_timeout);
+                    } catch (IllegalArgumentException e) {
+                        throw con.createCUBRIDException(u_con.createConnectError(e));
+                    }
                     setShardId(u_con.getShardId());
 
                     error = u_con.getRecentError();
@@ -814,7 +818,11 @@ public class CUBRIDStatement implements Statement {
 
         if (sql == null) return "";
 
-        plan = u_con.getQueryplanOnly(sql);
+        try {
+            plan = u_con.getQueryplanOnly(sql);
+        } catch (IllegalArgumentException e) {
+            throw con.createCUBRIDException(u_con.createConnectError(e));
+        }
 
         error = u_con.getRecentError();
         error_code = error.getErrorCode();

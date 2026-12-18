@@ -342,13 +342,13 @@ final class ParameterBinder {
      * @param stream the caller's stream, known to be non-null
      * @param length the byte count the caller declared
      * @return a stream answering core's one read as {@code stream} answered it
-     * @throws SQLException if the stream cannot be read
+     * @throws SQLException if length is negative or the stream cannot be read
      */
     private static InputStream materialize(final InputStream stream, final int length)
             throws SQLException {
         if (length < 0) {
             // Core's own guard; kept so the caller still meets it at set time.
-            throw new IllegalArgumentException();
+            throw LbExceptions.negativeLength();
         }
 
         final byte[] buffer = new byte[length];
@@ -362,7 +362,7 @@ final class ParameterBinder {
     /** The {@link #materialize(InputStream, int)} counterpart for character data. */
     private static Reader materialize(final Reader reader, final int length) throws SQLException {
         if (length < 0) {
-            throw new IllegalArgumentException();
+            throw LbExceptions.negativeLength();
         }
 
         final char[] buffer = new char[length];

@@ -85,6 +85,7 @@ public class CUBRIDDriver implements Driver {
     public static final int default_port = 30000;
     public static final String default_user = "public";
     public static final String default_password = "";
+    private static final Logger PARENT_LOGGER = Logger.getLogger("cubrid.jdbc");
 
     private static final String URL_PATTERN =
             "jdbc:cubrid(-oracle|-mysql)?:([a-zA-Z_0-9\\.-]*):([0-9]*):([^:]+):([^:]*):([^:]*):(\\?[a-zA-Z_0-9]+=[^&=?]+(&[a-zA-Z_0-9]+=[^&=?]+)*)?";
@@ -177,7 +178,17 @@ public class CUBRIDDriver implements Driver {
             return connectUri(url, info, urlMode);
         }
 
-        return connect(url, info, null);
+        return connectClassic(url, info, null);
+    }
+
+    /* The JDK refuses an invalid port with a runtime exception. */
+    private Connection connectClassic(String url, Properties info, String userUrl)
+            throws SQLException {
+        try {
+            return connect(url, info, userUrl);
+        } catch (IllegalArgumentException e) {
+            throw new CUBRIDException(CUBRIDJDBCErrorCode.invalid_url, e.getMessage(), e);
+        }
     }
 
     /**
@@ -423,7 +434,7 @@ public class CUBRIDDriver implements Driver {
 
         // Single-node URI URL: connect through the classic path with the rewritten colon-delimited
         // URL, reporting the URI URL so JDBC errors / CAS show the form the user wrote.
-        return connect(uriSingleToClassicUrl(url), info, uriSingleLogUrl(url, info));
+        return connectClassic(uriSingleToClassicUrl(url), info, uriSingleLogUrl(url, info));
     }
 
     /**
@@ -651,8 +662,9 @@ public class CUBRIDDriver implements Driver {
     }
 
     /* JDK 1.7 */
+    @Override
     public Logger getParentLogger() {
-        throw new java.lang.UnsupportedOperationException();
+        return PARENT_LOGGER;
     }
 
     private boolean existPropertiesFile(String filePath) {

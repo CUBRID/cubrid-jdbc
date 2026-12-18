@@ -36,7 +36,6 @@ import cubrid.jdbc.jci.UJCIManager;
 import java.io.Serializable;
 import java.sql.SQLException;
 import java.util.Properties;
-import java.util.logging.Logger;
 import javax.naming.NamingException;
 import javax.naming.Reference;
 import javax.naming.Referenceable;
@@ -129,10 +128,5 @@ public class CUBRIDConnectionPoolDataSource extends CUBRIDPoolDataSourceBase
 
         ref = getProperties(ref);
         return ref;
-    }
-
-    /* JDK 1.7 */
-    public Logger getParentLogger() {
-        throw new java.lang.UnsupportedOperationException();
     }
 }

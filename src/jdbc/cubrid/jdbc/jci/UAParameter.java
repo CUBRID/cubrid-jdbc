@@ -58,7 +58,7 @@ class UAParameter extends UParameter {
         } else {
             pTypes[0] = UUType.getObjectDBtype(pValue);
             if (pTypes[0] == UUType.U_TYPE_NULL || pTypes[0] == UUType.U_TYPE_SEQUENCE)
-                throw new UJciException(UErrorCode.ER_INVALID_ARGUMENT);
+                throw UJciException.cannotStore(pValue);
         }
 
         setParameters(pTypes, attributeValue);

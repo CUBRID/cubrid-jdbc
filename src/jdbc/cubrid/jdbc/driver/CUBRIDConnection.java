@@ -59,9 +59,11 @@ import java.sql.Savepoint;
 import java.sql.Statement;
 import java.sql.Struct;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.Executor;
 
 /**
@@ -363,7 +365,11 @@ public class CUBRIDConnection implements Connection {
         }
 
         synchronized (u_con) {
-            u_con.setIsolationLevel(cubrid_level);
+            try {
+                u_con.setIsolationLevel(cubrid_level);
+            } catch (IllegalArgumentException e) {
+                throw createCUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
         }
 
@@ -380,7 +386,11 @@ public class CUBRIDConnection implements Connection {
 
         int cubrid_level = 0;
         synchronized (u_con) {
-            cubrid_level = u_con.getIsolationLevel();
+            try {
+                cubrid_level = u_con.getIsolationLevel();
+            } catch (IllegalArgumentException e) {
+                throw createCUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
         }
 
@@ -541,7 +551,11 @@ public class CUBRIDConnection implements Connection {
 
         String name = ((CUBRIDSavepoint) savepoint).getInternalName();
         synchronized (u_con) {
-            u_con.savepoint(UConnection.SAVEPOINT_MODE_ROLLBACK, name);
+            try {
+                u_con.savepoint(UConnection.SAVEPOINT_MODE_ROLLBACK, name);
+            } catch (IllegalArgumentException e) {
+                throw createCUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
         }
 
@@ -605,7 +619,11 @@ public class CUBRIDConnection implements Connection {
         checkIsOpen();
 
         synchronized (u_con) {
-            u_con.setLockTimeout(timeout);
+            try {
+                u_con.setLockTimeout(timeout);
+            } catch (IllegalArgumentException e) {
+                throw createCUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
         }
 
@@ -627,7 +645,11 @@ public class CUBRIDConnection implements Connection {
                 throw createCUBRIDException(CUBRIDJDBCErrorCode.invalid_value, null);
             }
 
-            prev_mode = u_con.setCASChangeMode(mode);
+            try {
+                prev_mode = u_con.setCASChangeMode(mode);
+            } catch (IllegalArgumentException e) {
+                throw createCUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
         }
 
@@ -650,7 +672,11 @@ public class CUBRIDConnection implements Connection {
 
         synchronized (u_con) {
             u_con.setBeginTime();
-            us = u_con.prepare(sql, prepareFlag);
+            try {
+                us = u_con.prepare(sql, prepareFlag);
+            } catch (IllegalArgumentException e) {
+                throw createCUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
         }
 
@@ -807,7 +833,12 @@ public class CUBRIDConnection implements Connection {
 
     boolean isSchemaSupported() throws SQLException {
         synchronized (u_con) {
-            boolean support = u_con.supportSchema();
+            boolean support;
+            try {
+                support = u_con.supportSchema();
+            } catch (IllegalArgumentException e) {
+                throw createCUBRIDException(u_con.createConnectError(e));
+            }
             UError recentError = u_con.getRecentError();
             if (recentError.getErrorCode() != UErrorCode.ER_NO_ERROR) {
                 throw createCUBRIDException(recentError);
@@ -846,7 +877,11 @@ public class CUBRIDConnection implements Connection {
 
     private void setSavepointInternal(String name) throws SQLException {
         synchronized (u_con) {
-            u_con.savepoint(UConnection.SAVEPOINT_MODE_SET, name);
+            try {
+                u_con.savepoint(UConnection.SAVEPOINT_MODE_SET, name);
+            } catch (IllegalArgumentException e) {
+                throw createCUBRIDException(u_con.createConnectError(e));
+            }
             error = u_con.getRecentError();
         }
 
@@ -1347,19 +1382,24 @@ public class CUBRIDConnection implements Connection {
     }
 
     /* JDK 1.6 */
+    @Override
     public Properties getClientInfo() throws SQLException {
-        throw CUBRIDException.notSupported();
+        checkIsOpen();
+        return new Properties();
     }
 
     /* JDK 1.6 */
-    public String getClientInfo(String arg0) throws SQLException {
-        throw CUBRIDException.notSupported();
+    @Override
+    public String getClientInfo(String name) throws SQLException {
+        checkIsOpen();
+        return null;
     }
 
     /* JDK 1.6 */
+    @Override
     public synchronized boolean isValid(int timeout) throws SQLException {
         if (timeout < 0) {
-            throw new SQLException();
+            throw createCUBRIDException(CUBRIDJDBCErrorCode.invalid_value, null);
         }
 
         if (isClosedWithoutLock()) return false;
@@ -1371,17 +1411,47 @@ public class CUBRIDConnection implements Connection {
     }
 
     /* JDK 1.6 */
-    public void setClientInfo(Properties arg0) throws SQLClientInfoException {
-        SQLClientInfoException clientEx = new SQLClientInfoException();
-        clientEx.initCause(new java.lang.UnsupportedOperationException());
-        throw clientEx;
+    @Override
+    public synchronized void setClientInfo(Properties properties) throws SQLClientInfoException {
+        Set<String> names =
+                properties == null ? Collections.emptySet() : properties.stringPropertyNames();
+        if (isClosedWithoutLock()) {
+            throw CUBRIDException.clientInfoFailed(
+                    createCUBRIDException(CUBRIDJDBCErrorCode.connection_closed, null), names);
+        }
+        if (properties == null) {
+            throw CUBRIDException.clientInfoFailed(
+                    createCUBRIDException(CUBRIDJDBCErrorCode.invalid_value, null), names);
+        }
+        names.forEach(this::addClientInfoWarning);
     }
 
     /* JDK 1.6 */
-    public void setClientInfo(String arg0, String arg1) throws SQLClientInfoException {
-        SQLClientInfoException clientEx = new SQLClientInfoException();
-        clientEx.initCause(new java.lang.UnsupportedOperationException());
-        throw clientEx;
+    @Override
+    public synchronized void setClientInfo(String name, String value)
+            throws SQLClientInfoException {
+        if (isClosedWithoutLock()) {
+            throw CUBRIDException.clientInfoFailed(
+                    createCUBRIDException(CUBRIDJDBCErrorCode.connection_closed, null),
+                    Collections.singleton(name));
+        }
+        addClientInfoWarning(name);
+    }
+
+    private void addClientInfoWarning(String name) {
+        addWarning(
+                new SQLWarning(
+                        String.format(
+                                "Cannot set the client info property %s; it is not supported",
+                                name)));
+    }
+
+    private void addWarning(SQLWarning warning) {
+        if (warnings == null) {
+            warnings = warning;
+        } else {
+            warnings.setNextWarning(warning);
+        }
     }
 
     /* JDK 1.6 */
@@ -1405,6 +1475,7 @@ public class CUBRIDConnection implements Connection {
     }
 
     /* JDK 1.7 */
+    @Override
     public synchronized void setSchema(String schema) throws SQLException {
         checkIsOpen();
         if (schema == null) {
@@ -1421,11 +1492,7 @@ public class CUBRIDConnection implements Connection {
                         String.format(
                                 "Cannot change the current schema to %s; it remains %s",
                                 schema, current));
-        if (warnings == null) {
-            warnings = warning;
-        } else {
-            warnings.setNextWarning(warning);
-        }
+        addWarning(warning);
     }
 
     /* JDK 1.7 */
@@ -1439,8 +1506,14 @@ public class CUBRIDConnection implements Connection {
         synchronized (u_con) {
             /* a result set still being read keeps the transaction it opened */
             boolean ownTransaction = !u_con.isActive();
-            try (UStatement us =
-                    u_con.getSchemaInfo(USchType.SCH_CURRENT_SCHEMA, null, null, (byte) 0, 0)) {
+            UStatement schemaInfo;
+            try {
+                schemaInfo =
+                        u_con.getSchemaInfo(USchType.SCH_CURRENT_SCHEMA, null, null, (byte) 0, 0);
+            } catch (IllegalArgumentException e) {
+                throw createCUBRIDException(u_con.createConnectError(e));
+            }
+            try (UStatement us = schemaInfo) {
                 error = u_con.getRecentError();
                 if (error.getErrorCode() != UErrorCode.ER_NO_ERROR) {
                     throw createCUBRIDException(error);

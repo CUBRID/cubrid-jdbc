@@ -1676,25 +1676,49 @@ public class LoadBalanceConnection extends CUBRIDConnection {
         return prepareStatement(sql);
     }
 
-    /* ===== Connection: client info API (unsupported, as in the core driver) =====*/
-    public void setClientInfo(String name, String value) throws SQLClientInfoException {
-        SQLClientInfoException clientEx = new SQLClientInfoException();
-        clientEx.initCause(new UnsupportedOperationException());
-        throw clientEx;
+    /* ===== Connection: client info API =====*/
+    @Override
+    public void setClientInfo(final String name, final String value) throws SQLClientInfoException {
+        runClientInfoCommand(
+                Collections.singleton(name), physical -> physical.setClientInfo(name, value));
     }
 
-    public void setClientInfo(Properties properties) throws SQLClientInfoException {
-        SQLClientInfoException clientEx = new SQLClientInfoException();
-        clientEx.initCause(new UnsupportedOperationException());
-        throw clientEx;
+    @Override
+    public void setClientInfo(final Properties properties) throws SQLClientInfoException {
+        runClientInfoCommand(
+                properties == null ? Collections.emptySet() : properties.stringPropertyNames(),
+                physical -> physical.setClientInfo(properties));
     }
 
-    public String getClientInfo(String name) throws SQLException {
-        throw LbExceptions.featureNotSupported();
+    private void runClientInfoCommand(final Set<String> names, final PhyConnAction action)
+            throws SQLClientInfoException {
+        try {
+            checkClosed();
+            if (isSessionInitialized()) {
+                runRwCommand(
+                        "setClientInfo",
+                        () -> {
+                            action.apply(getPhysicalConnForCmd(SessionLeg.RW));
+                            return null;
+                        });
+            }
+        } catch (SQLClientInfoException e) {
+            throw e;
+        } catch (SQLException e) {
+            throw LbExceptions.clientInfoFailed(e, names);
+        }
     }
 
+    @Override
+    public String getClientInfo(final String name) throws SQLException {
+        checkClosed();
+        return null;
+    }
+
+    @Override
     public Properties getClientInfo() throws SQLException {
-        throw LbExceptions.featureNotSupported();
+        checkClosed();
+        return new Properties();
     }
 
     /* ===== Connection: basic property API =====*/

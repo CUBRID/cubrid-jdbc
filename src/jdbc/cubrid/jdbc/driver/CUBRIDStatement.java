@@ -44,6 +44,7 @@ import cubrid.jdbc.jci.UStatementCacheData;
 import cubrid.sql.CUBRIDOID;
 import java.sql.BatchUpdateException;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.SQLWarning;
@@ -106,6 +107,7 @@ public class CUBRIDStatement implements Statement {
     private int result_index;
     private boolean is_from_current_transaction;
     private int lastShardId;
+    private boolean poolable = this instanceof PreparedStatement;
 
     protected CUBRIDStatement(CUBRIDConnection c, int t, int concur, int hold) {
         con = c;
@@ -291,10 +293,11 @@ public class CUBRIDStatement implements Statement {
         return max_field_size;
     }
 
+    @Override
     public synchronized void setMaxFieldSize(int max) throws SQLException {
         checkIsOpen();
         if (max < 0) {
-            throw new IllegalArgumentException();
+            throw con.createCUBRIDException(CUBRIDJDBCErrorCode.invalid_value, null);
         }
         max_field_size = max;
     }
@@ -304,10 +307,11 @@ public class CUBRIDStatement implements Statement {
         return max_rows;
     }
 
+    @Override
     public synchronized void setMaxRows(int max) throws SQLException {
         checkIsOpen();
         if (max < 0) {
-            throw new IllegalArgumentException();
+            throw con.createCUBRIDException(CUBRIDJDBCErrorCode.invalid_value, null);
         }
         max_rows = max;
     }
@@ -321,10 +325,11 @@ public class CUBRIDStatement implements Statement {
         return query_timeout;
     }
 
+    @Override
     public synchronized void setQueryTimeout(int seconds) throws SQLException {
         checkIsOpen();
         if (seconds < 0 || seconds > UConnection.MAX_QUERY_TIMEOUT) {
-            throw new IllegalArgumentException();
+            throw con.createCUBRIDException(CUBRIDJDBCErrorCode.invalid_value, null);
         }
         query_timeout = seconds;
     }
@@ -442,6 +447,7 @@ public class CUBRIDStatement implements Statement {
         }
     }
 
+    @Override
     public synchronized void setFetchDirection(int direction) throws SQLException {
         checkIsOpen();
 
@@ -455,7 +461,7 @@ public class CUBRIDStatement implements Statement {
                 fetch_direction = direction;
                 break;
             default:
-                throw new IllegalArgumentException();
+                throw con.createCUBRIDException(CUBRIDJDBCErrorCode.invalid_value, null);
         }
     }
 
@@ -464,10 +470,11 @@ public class CUBRIDStatement implements Statement {
         return fetch_direction;
     }
 
+    @Override
     public synchronized void setFetchSize(int rows) throws SQLException {
         checkIsOpen();
         if (rows < 0) {
-            throw new IllegalArgumentException();
+            throw con.createCUBRIDException(CUBRIDJDBCErrorCode.invalid_value, null);
         }
         fetch_size = rows;
     }
@@ -519,7 +526,11 @@ public class CUBRIDStatement implements Statement {
                     for (int i = 0; i < batchs.size(); i++) {
                         batch_querys[i] = (String) batchs.get(i);
                     }
-                    batch_results = u_con.batchExecute(batch_querys, query_timeout);
+                    try {
+                        batch_results = u_con.batchExecute(batch_querys, query_timeout);
+                    } catch (IllegalArgumentException e) {
+                        throw con.createCUBRIDException(u_con.createConnectError(e));
+                    }
                     setShardId(u_con.getShardId());
 
                     error = u_con.getRecentError();
@@ -807,7 +818,11 @@ public class CUBRIDStatement implements Statement {
 
         if (sql == null) return "";
 
-        plan = u_con.getQueryplanOnly(sql);
+        try {
+            plan = u_con.getQueryplanOnly(sql);
+        } catch (IllegalArgumentException e) {
+            throw con.createCUBRIDException(u_con.createConnectError(e));
+        }
 
         error = u_con.getRecentError();
         error_code = error.getErrorCode();
@@ -861,13 +876,17 @@ public class CUBRIDStatement implements Statement {
     }
 
     /* JDK 1.6 */
-    public boolean isPoolable() throws SQLException {
-        throw CUBRIDException.notSupported();
+    @Override
+    public synchronized boolean isPoolable() throws SQLException {
+        checkIsOpen();
+        return poolable;
     }
 
     /* JDK 1.6 */
-    public void setPoolable(boolean poolable) throws SQLException {
-        throw CUBRIDException.notSupported();
+    @Override
+    public synchronized void setPoolable(boolean poolable) throws SQLException {
+        checkIsOpen();
+        this.poolable = poolable;
     }
 
     /* JDK 1.6 */

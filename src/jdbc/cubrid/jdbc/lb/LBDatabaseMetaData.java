@@ -211,7 +211,7 @@ class LBDatabaseMetaData extends CUBRIDDatabaseMetaData {
 
     @Override
     public ResultSet getClientInfoProperties() throws SQLException {
-        throw LbExceptions.featureNotSupported();
+        return rwMeta("getClientInfoProperties").getClientInfoProperties();
     }
 
     @Override
@@ -672,7 +672,7 @@ class LBDatabaseMetaData extends CUBRIDDatabaseMetaData {
     @Override
     public ResultSet getUDTs(final String a0, final String a1, final String a2, final int[] a3)
             throws SQLException {
-        throw LbExceptions.featureNotSupported();
+        return rwMeta("getUDTs").getUDTs(a0, a1, a2, a3);
     }
 
     /** The URL the application wrote, as core reports it, rather than the write leg's. */

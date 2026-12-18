@@ -1634,6 +1634,13 @@ public abstract class UConnection {
         return errorHandler;
     }
 
+    /* A request that connects can meet a port the JDK refuses with IllegalArgumentException. */
+    public UError createConnectError(IllegalArgumentException cause) {
+        UError error = new UError(this);
+        error.setErrorCode(UErrorCode.ER_CONNECTION, cause);
+        return error;
+    }
+
     public boolean isClosed() {
         return isClosed || aborted;
     }

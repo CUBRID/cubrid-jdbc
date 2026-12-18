@@ -58,8 +58,11 @@ public class CUBRIDTimestamptz extends CUBRIDTimestamp {
         long time = 0;
 
         timeinfo = UJCIUtil.parseStringTime(str_CUBRIDTimestamptz);
-        Timestamp tmptime = Timestamp.valueOf(timeinfo.time);
-        time = tmptime.getTime();
+        try {
+            time = Timestamp.valueOf(timeinfo.time).getTime();
+        } catch (IllegalArgumentException e) {
+            throw new CUBRIDException(CUBRIDJDBCErrorCode.invalid_value);
+        }
         if (timeinfo.isPM) {
             time += 43200000; // 12 hours in milliseconds
         }

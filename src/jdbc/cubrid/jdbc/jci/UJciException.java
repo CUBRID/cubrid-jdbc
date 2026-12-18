@@ -39,6 +39,7 @@ public class UJciException extends Exception {
     private int serverErrIndicator;
     /* completes the message for jciErrCode; set only by the constructor that takes it */
     private String detail;
+    private Class<?> refusedValueClass;
 
     public UJciException(int err) {
         super();
@@ -85,6 +86,13 @@ public class UJciException extends Exception {
         serverErrIndicator = indicator;
     }
 
+    /* The refusal of a value whose class has no DB type. */
+    static UJciException cannotStore(Object value) {
+        UJciException e = new UJciException(UErrorCode.ER_INVALID_ARGUMENT);
+        e.refusedValueClass = value.getClass();
+        return e;
+    }
+
     void toUError(UError error) {
         error.setStackTrace(getStackTrace());
         if (jciErrCode == UErrorCode.ER_DBMS) {
@@ -99,6 +107,8 @@ public class UJciException extends Exception {
             error.setErrorMessage(jciErrCode, getMessage());
         } else if (detail != null) {
             error.setErrorMessage(jciErrCode, " " + detail);
+        } else if (refusedValueClass != null) {
+            error.setRefusedValue(jciErrCode, refusedValueClass);
         } else {
             error.setErrorCode(jciErrCode, getCause());
         }

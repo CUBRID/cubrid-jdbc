@@ -62,7 +62,11 @@ class UPutByOIDParameter extends UParameter {
                 pTypes[i] = UUType.U_TYPE_NULL;
             } else {
                 pTypes[i] = UUType.getObjectDBtype(pValues[i]);
-                if (pTypes[i] == UUType.U_TYPE_NULL) throw UJciException.cannotStore(pValues[i]);
+                if (pTypes[i] == UUType.U_TYPE_NULL
+                        || (UUType.isCollectionType(pTypes[i])
+                                && CUBRIDArray.baseTypeOf(pValues[i]) == UUType.U_TYPE_NULL)) {
+                    throw UJciException.cannotStore(pValues[i]);
+                }
             }
         }
         setParameters(pTypes, pValues);

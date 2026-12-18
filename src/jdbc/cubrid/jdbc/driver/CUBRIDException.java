@@ -92,11 +92,16 @@ public class CUBRIDException extends SQLException {
     }
 
     /* As notSupported(), with a reason saying what in particular was refused. */
-    public static SQLFeatureNotSupportedException notSupported(String reason) {
+    static SQLFeatureNotSupportedException notSupported(String reason) {
         return new SQLFeatureNotSupportedException(
                 CUBRIDJDBCErrorCode.getMessage(CUBRIDJDBCErrorCode.not_supported) + reason,
                 null,
                 CUBRIDJDBCErrorCode.not_supported);
+    }
+
+    /* As notSupported(cannotStoreMessage(type)), for a caller outside this package. */
+    public static SQLFeatureNotSupportedException cannotStore(Class<?> type) {
+        return notSupported(type == null ? "" : cannotStoreMessage(type));
     }
 
     static SQLClientInfoException clientInfoFailed(SQLException cause, Set<String> names) {

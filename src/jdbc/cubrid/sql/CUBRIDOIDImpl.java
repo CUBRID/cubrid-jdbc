@@ -373,7 +373,7 @@ public class CUBRIDOIDImpl implements CUBRIDOID {
                 close();
                 throw new CUBRIDException(CUBRIDJDBCErrorCode.oid_closed);
             case UErrorCode.ER_INVALID_ARGUMENT:
-                throw CUBRIDException.notSupported(" - " + error.getErrorMsg(false));
+                throw CUBRIDException.cannotStore(error.getRefusedValueClass());
             default:
                 throw new CUBRIDException(error);
         }

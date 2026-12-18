@@ -39,6 +39,7 @@ import cubrid.jdbc.jci.StreamSocket;
 import cubrid.jdbc.jci.UConnection;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
+import java.util.HashMap;
 import org.junit.Test;
 
 /** An argument a CUBRIDOID cannot take is refused with an SQLException. */
@@ -93,22 +94,53 @@ public final class OidArgumentsTest {
                                 oid.setValues(
                                         new String[] {"a", "b"}, new Object[] {1, new Object()}));
         assertEquals(CUBRIDJDBCErrorCode.not_supported, e.getErrorCode());
-        assertEquals(
-                "Not supported method - The argument is invalid: cannot store java.lang.Object",
-                e.getMessage());
-        e =
-                assertThrows(
-                        SQLFeatureNotSupportedException.class,
-                        () -> oid.setValues(new String[] {"a"}, new Object[] {new Object[] {"x"}}));
-        assertEquals(CUBRIDJDBCErrorCode.not_supported, e.getErrorCode());
+        assertEquals("Not supported method - cannot store java.lang.Object", e.getMessage());
         e =
                 assertThrows(
                         SQLFeatureNotSupportedException.class,
                         () -> oid.addToSet("a", new Object()));
         assertEquals(CUBRIDJDBCErrorCode.not_supported, e.getErrorCode());
-        assertEquals(
-                "Not supported method - The argument is invalid: cannot store java.lang.Object",
-                e.getMessage());
+        assertEquals("Not supported method - cannot store java.lang.Object", e.getMessage());
+    }
+
+    @Test
+    public void arrayThatCannotBeStoredIsRefusedWithItsClassName() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        CUBRIDConnection conn = new CUBRIDConnection(socket, "jdbc:cubrid:stream", "dba");
+        CUBRIDOID oid = CUBRIDOIDImpl.getNewInstance(conn, "@1|2|3");
+        Object[] mixed = {1, "a"};
+        Object[] maps = {new HashMap<String, String>()};
+
+        SQLException e =
+                assertThrows(
+                        SQLFeatureNotSupportedException.class,
+                        () -> oid.setValues(new String[] {"q"}, new Object[] {mixed}));
+        assertEquals(CUBRIDJDBCErrorCode.not_supported, e.getErrorCode());
+        assertEquals("Not supported method - cannot store [Ljava.lang.Object;", e.getMessage());
+        e =
+                assertThrows(
+                        SQLFeatureNotSupportedException.class,
+                        () -> oid.setValues(new String[] {"q"}, new Object[] {maps}));
+        assertEquals(CUBRIDJDBCErrorCode.not_supported, e.getErrorCode());
+        assertEquals("Not supported method - cannot store [Ljava.lang.Object;", e.getMessage());
+        e =
+                assertThrows(
+                        SQLFeatureNotSupportedException.class,
+                        () -> oid.addToSequence("q", 1, mixed));
+        assertEquals(CUBRIDJDBCErrorCode.not_supported, e.getErrorCode());
+        assertEquals("Not supported method - cannot store [Ljava.lang.Object;", e.getMessage());
+    }
+
+    @Test
+    public void arrayOfOneTypeOrEmptyArrayIsSent() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        CUBRIDConnection conn = new CUBRIDConnection(socket, "jdbc:cubrid:stream", "dba");
+        CUBRIDOID oid = CUBRIDOIDImpl.getNewInstance(conn, "@1|2|3");
+
+        socket.replyNext(new byte[0]);
+        oid.setValues(new String[] {"q"}, new Object[] {new Integer[] {1, 2}});
+        socket.replyNext(new byte[0]);
+        oid.setValues(new String[] {"q"}, new Object[] {new Object[0]});
     }
 
     @Test

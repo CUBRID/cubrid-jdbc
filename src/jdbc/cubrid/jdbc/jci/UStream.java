@@ -69,6 +69,7 @@ public final class UStream {
     private static final Arguments NO_ARGUMENTS = out -> {};
 
     private final UConnection conn;
+    private boolean readsNoValues = false; // the CAS answered that it has no INTERNAL_LOB_READ
 
     UStream(UConnection conn) {
         this.conn = conn;
@@ -228,6 +229,45 @@ public final class UStream {
                                             }
                                         },
                                         UInputBuffer::getResCode);
+            }
+            return result;
+        }
+    }
+
+    /* Reads small internal-LOB values whole, with no stream. contents[i] stays null for a value the
+     * server did not give (gone, or not readable by the user), which a stream read then reports, and
+     * for every value when the server has no such request. */
+    // UFunctionCode.INTERNAL_LOB_READ
+    int readValues(final List<UInternalLobBatch.Value> values, final byte[][] contents) {
+        synchronized (conn) {
+            if (readsNoValues) {
+                return 0;
+            }
+            int result =
+                    (int)
+                            request(
+                                    UFunctionCode.INTERNAL_LOB_READ,
+                                    out -> {
+                                        out.addByte(readFlags((byte) 0));
+                                        for (UInternalLobBatch.Value v : values) {
+                                            out.addBytes(v.locator);
+                                        }
+                                    },
+                                    in -> {
+                                        for (int i = 0; i < contents.length; i++) {
+                                            int size = in.readInt();
+                                            if (size >= 0 && size != values.get(i).length) {
+                                                throw conn.createJciException(
+                                                        UErrorCode.ER_COMMUNICATION);
+                                            }
+                                            contents[i] = (size < 0) ? null : in.readBytes(size);
+                                        }
+                                        return 0;
+                                    });
+            if (result < 0
+                    && conn.errorHandler.getJdbcErrorCode() == UErrorCode.CAS_ER_NOT_IMPLEMENTED) {
+                readsNoValues = true;
+                return 0;
             }
             return result;
         }

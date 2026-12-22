@@ -1923,7 +1923,9 @@ public abstract class UConnection {
             logException(e);
         }
         clearPooledUStatements();
-        if (deferred_close_handle != null) deferred_close_handle.clear();
+        if (deferred_close_handle != null) {
+            deferred_close_handle.clear();
+        }
     }
 
     private void failIfAborted() throws UJciException {

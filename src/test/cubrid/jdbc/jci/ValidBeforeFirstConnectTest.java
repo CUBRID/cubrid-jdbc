@@ -72,6 +72,17 @@ public final class ValidBeforeFirstConnectTest {
     }
 
     @Test(timeout = 10000)
+    public void aHostWrittenWithColonsIsPingedAsTheFirstRequestReachesIt() throws Exception {
+        Broker broker = answering(0);
+        UClientSideConnection u =
+                new UClientSideConnection(
+                        "::ffff:127.0.0.1", broker.port(), "demodb", "dba", "", null);
+
+        assertTrue(u.isValid(5000));
+        assertEquals(Arrays.asList("PING"), broker.requests);
+    }
+
+    @Test(timeout = 10000)
     public void aBrokerRefusingThePingMakesTheConnectionInvalid() throws Exception {
         Broker broker = answering(-1018);
         UClientSideConnection u = connectionTo(broker.host());
@@ -218,8 +229,12 @@ public final class ValidBeforeFirstConnectTest {
             t.start();
         }
 
+        int port() {
+            return socket.getLocalPort();
+        }
+
         String host() {
-            return "127.0.0.1:" + socket.getLocalPort();
+            return "127.0.0.1:" + port();
         }
 
         @Override

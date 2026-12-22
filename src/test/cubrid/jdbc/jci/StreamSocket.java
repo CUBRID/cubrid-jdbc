@@ -121,6 +121,16 @@ public final class StreamSocket extends UConnection {
         casInfo = last;
     }
 
+    /**
+     * The CAS answers the next NEW_LOB request with this LOB handle, its size as the result code.
+     */
+    public void replyNewLob(final byte[] packedLobHandle) {
+        ByteBuffer reply = ByteBuffer.allocate(8 + 4 + packedLobHandle.length);
+        reply.putInt(4 + packedLobHandle.length).put(casInfo);
+        reply.putInt(packedLobHandle.length).put(packedLobHandle);
+        input = new UTimedDataInputStream(new ByteArrayInputStream(reply.array()), "cas", 0);
+    }
+
     /** The CAS is gone: the next request reads end of stream where its reply should be. */
     public void loseCas() {
         input = new UTimedDataInputStream(new ByteArrayInputStream(new byte[0]), "cas", 0);
@@ -133,6 +143,20 @@ public final class StreamSocket extends UConnection {
                         new InputStream() {
                             @Override
                             public int read() throws IOException {
+                                throw failure;
+                            }
+                        },
+                        "cas",
+                        0);
+    }
+
+    /** Reading the next reply fails with this exception, which the driver does not expect. */
+    public void failNextReply(final RuntimeException failure) {
+        input =
+                new UTimedDataInputStream(
+                        new InputStream() {
+                            @Override
+                            public int read() {
                                 throw failure;
                             }
                         },

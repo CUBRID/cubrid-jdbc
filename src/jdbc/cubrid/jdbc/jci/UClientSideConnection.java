@@ -238,6 +238,7 @@ public class UClientSideConnection extends UConnection {
             reconnectWorker(getLoginEndTimestamp(getBeginTime()));
         } else {
             int retry = 0;
+            Throwable lastFailure = null;
             UUnreachableHostList unreachableHosts = UUnreachableHostList.getInstance();
             unreachableHosts.setSslConfig(connectionProperties.getSslMode(), sslTrustStore());
 
@@ -270,6 +271,9 @@ public class UClientSideConnection extends UConnection {
                                     || errno == UErrorCode.ER_TIMEOUT
                                     || errno == UErrorCode.CAS_ER_FREE_SERVER) {
                                 unreachableHosts.add(altHosts.get(hostId));
+                                if (e.getCause() != null) {
+                                    lastFailure = e.getCause();
+                                }
                             } else {
                                 throw e;
                             }
@@ -280,7 +284,7 @@ public class UClientSideConnection extends UConnection {
                 retry++;
             } while (retry < 2);
             // failed to connect to neither hosts
-            throw createJciException(UErrorCode.ER_CONNECTION);
+            throw createJciException(UErrorCode.ER_CONNECTION, lastFailure);
         }
     }
 
@@ -412,7 +416,7 @@ public class UClientSideConnection extends UConnection {
             errorHandler.setErrorCode(UErrorCode.ER_COMMUNICATION, e);
         } catch (Exception e) {
             logException(e);
-            errorHandler.setErrorMessage(UErrorCode.ER_UNKNOWN, e.getMessage());
+            errorHandler.setErrorMessage(UErrorCode.ER_UNKNOWN, e.getMessage(), e);
         }
 
         /*

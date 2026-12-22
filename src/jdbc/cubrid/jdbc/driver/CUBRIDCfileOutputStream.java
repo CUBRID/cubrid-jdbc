@@ -71,7 +71,7 @@ class CUBRIDCfileOutputStream extends OutputStream {
         try {
             lob_pos += clob.setBytes(lob_pos, b, off, len);
         } catch (SQLException e) {
-            throw new IOException(e.getMessage());
+            throw new IOException(e.getMessage(), e);
         }
     }
 

@@ -46,10 +46,18 @@ public class UJciException extends Exception {
         jciErrCode = err;
     }
 
+    /**
+     * A driver error caused by {@code t}, which is kept as the cause.
+     *
+     * @param err the {@link UErrorCode} driver error
+     * @param t the failure behind the error, or null
+     */
     public UJciException(int err, Throwable t) {
         super();
         jciErrCode = err;
-        setStackTrace(t.getStackTrace());
+        if (t != null) {
+            initCause(t);
+        }
     }
 
     /**
@@ -104,7 +112,7 @@ public class UJciException extends Exception {
             }
             error.setDBError(serverErrCode, msg);
         } else if (jciErrCode == UErrorCode.ER_UNKNOWN) {
-            error.setErrorMessage(jciErrCode, getMessage());
+            error.setErrorMessage(jciErrCode, getMessage(), getCause());
         } else if (detail != null) {
             error.setErrorMessage(jciErrCode, " " + detail);
         } else if (refusedValueClass != null) {

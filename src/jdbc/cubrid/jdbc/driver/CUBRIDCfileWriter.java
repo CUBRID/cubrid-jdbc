@@ -98,7 +98,7 @@ class CUBRIDCfileWriter extends Writer {
         try {
             char_pos += clob.setString(char_pos, str, off, len);
         } catch (SQLException e) {
-            throw new IOException(e.getMessage());
+            throw new IOException(e.getMessage(), e);
         }
     }
 

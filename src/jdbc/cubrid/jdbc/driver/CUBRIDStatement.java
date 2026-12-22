@@ -779,6 +779,8 @@ public class CUBRIDStatement implements Statement {
      */
     public CUBRIDOID executeInsert(String sql) throws SQLException {
         try {
+            checkIsOpen();
+
             synchronized (con) {
                 synchronized (this) {
                     setShardId(UShardInfo.SHARD_ID_INVALID);

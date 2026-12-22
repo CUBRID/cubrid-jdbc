@@ -102,4 +102,14 @@ public class DeferredCloseHandleResetTest {
                 Arrays.equals(withoutClose, nextPrepare(kept)));
         assertTrue(kept.deferred_close_handle.isEmpty());
     }
+
+    @Test
+    public void aConnectionCanBeResetBeforeItsFirstRequest() throws Exception {
+        UClientSideConnection conn =
+                new UClientSideConnection("127.0.0.1", 1, "demodb", "dba", "", null);
+
+        conn.resetConnection();
+
+        assertTrue("the first request connects", conn.needReconnection);
+    }
 }

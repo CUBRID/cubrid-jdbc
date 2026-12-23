@@ -109,7 +109,10 @@ public class CUBRIDInternalLobInputStream extends InputStream {
         return config.array();
     }
 
-    /* The server's error (code and message) rides along as the cause, so the Clob/Blob can rethrow it as is. */
+    /**
+     * The server's error (code and message) rides along as the cause, so the Clob/Blob can rethrow
+     * it as is through {@link CUBRIDConnection#lobStreamFailure}.
+     */
     private IOException serverFailure(String what) {
         SQLException cause = new CUBRIDException(uconn.getRecentError());
         return new IOException(what + ": " + cause.getMessage(), cause);

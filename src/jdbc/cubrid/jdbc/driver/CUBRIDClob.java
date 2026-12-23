@@ -127,10 +127,7 @@ public class CUBRIDClob implements Clob {
                 uploadWriter.close();
             } catch (IOException e) {
                 upload.abort();
-                if (e.getCause() instanceof SQLException) {
-                    throw (SQLException) e.getCause();
-                }
-                throw conn.createCUBRIDException(CUBRIDJDBCErrorCode.ioexception_in_stream, e);
+                throw conn.lobStreamFailure(e);
             }
         }
         upload.finish();
@@ -214,10 +211,7 @@ public class CUBRIDClob implements Clob {
                 }
             }
         } catch (IOException e) {
-            if (e.getCause() instanceof SQLException) {
-                throw (SQLException) e.getCause();
-            }
-            throw conn.createCUBRIDException(CUBRIDJDBCErrorCode.ioexception_in_stream, e);
+            throw conn.lobStreamFailure(e);
         } finally {
             closeQuietly(in);
         }
@@ -328,10 +322,7 @@ public class CUBRIDClob implements Clob {
                 sb.append(buf, 0, got);
             }
         } catch (IOException e) {
-            if (e.getCause() instanceof SQLException) {
-                throw (SQLException) e.getCause();
-            }
-            throw conn.createCUBRIDException(CUBRIDJDBCErrorCode.ioexception_in_stream, e);
+            throw conn.lobStreamFailure(e);
         }
         return sb.toString();
     }
@@ -405,10 +396,7 @@ public class CUBRIDClob implements Clob {
                 }
             } catch (IOException e) {
                 closeQuietly(in);
-                if (e.getCause() instanceof SQLException) {
-                    throw (SQLException) e.getCause();
-                }
-                throw conn.createCUBRIDException(CUBRIDJDBCErrorCode.ioexception_in_stream, e);
+                throw conn.lobStreamFailure(e);
             }
         }
         return in;
@@ -448,10 +436,7 @@ public class CUBRIDClob implements Clob {
         try {
             writeChars(chars, 0, len);
         } catch (IOException e) {
-            if (e.getCause() instanceof SQLException) {
-                throw (SQLException) e.getCause();
-            }
-            throw conn.createCUBRIDException(CUBRIDJDBCErrorCode.ioexception_in_stream, e);
+            throw conn.lobStreamFailure(e);
         }
         return len;
     }

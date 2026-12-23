@@ -193,10 +193,7 @@ public class CUBRIDBlob implements Blob {
                 total += got;
             }
         } catch (IOException e) {
-            if (e.getCause() instanceof SQLException) {
-                throw (SQLException) e.getCause();
-            }
-            throw conn.createCUBRIDException(CUBRIDJDBCErrorCode.ioexception_in_stream, e);
+            throw conn.lobStreamFailure(e);
         }
 
         if (total < buf.length) {

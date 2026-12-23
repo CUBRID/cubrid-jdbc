@@ -41,9 +41,7 @@ import cubrid.sql.CUBRIDOID;
 import cubrid.sql.CUBRIDTimestamptz;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.io.Reader;
-import java.io.Writer;
 import java.math.BigDecimal;
 import java.net.URL;
 import java.sql.Array;
@@ -816,24 +814,29 @@ public class CUBRIDPreparedStatement extends CUBRIDStatement implements Prepared
         }
     }
 
-    /* A pre-V13 broker takes a stream into a new external LOB, as before internal LOBs. */
-    private Blob newBfile(InputStream in, long length) throws SQLException {
-        Blob blob = new CUBRIDBfile(con);
-        OutputStream out = blob.setBinaryStream(1);
+    protected final Blob copyToBlob(InputStream in, long length) throws SQLException {
+        Blob blob = con.createBlob();
+        CUBRIDBufferedOutputStream out =
+                new CUBRIDBufferedOutputStream(
+                        blob.setBinaryStream(1), CUBRIDInternalLobUpload.READ_SIZE);
         try {
-            ((CUBRIDBufferedOutputStream) out).streamCopyFromInputStream(in, length);
+            out.streamCopyFromInputStream(in, length);
         } catch (IOException e) {
+            blob.free();
             throw con.createCUBRIDException(CUBRIDJDBCErrorCode.ioexception_in_stream, e);
         }
         return blob;
     }
 
-    private Clob newCfile(Reader in, long length) throws SQLException {
-        Clob clob = new CUBRIDCfile(con, con.getUConnection().getCharset());
-        Writer out = clob.setCharacterStream(1);
+    protected final Clob copyToClob(Reader in, long length) throws SQLException {
+        Clob clob = con.createClob();
+        CUBRIDBufferedWriter out =
+                new CUBRIDBufferedWriter(
+                        clob.setCharacterStream(1), CUBRIDInternalLobUpload.READ_SIZE);
         try {
-            ((CUBRIDBufferedWriter) out).streamCopyFromReader(in, length);
+            out.streamCopyFromReader(in, length);
         } catch (IOException e) {
+            clob.free();
             throw con.createCUBRIDException(CUBRIDJDBCErrorCode.ioexception_in_stream, e);
         }
         return clob;
@@ -847,7 +850,7 @@ public class CUBRIDPreparedStatement extends CUBRIDStatement implements Prepared
             return;
         }
         if (!u_con.brokerSpeaksV13()) {
-            setBlob(parameterIndex, newBfile(inputStream, Long.MAX_VALUE));
+            setBlob(parameterIndex, copyToBlob(inputStream, Long.MAX_VALUE));
             return;
         }
         bindInternalLobUpload(
@@ -864,7 +867,7 @@ public class CUBRIDPreparedStatement extends CUBRIDStatement implements Prepared
             return;
         }
         if (!u_con.brokerSpeaksV13()) {
-            setBlob(parameterIndex, newBfile(inputStream, length));
+            setBlob(parameterIndex, copyToBlob(inputStream, length));
             return;
         }
         bindInternalLobUpload(
@@ -879,7 +882,7 @@ public class CUBRIDPreparedStatement extends CUBRIDStatement implements Prepared
             return;
         }
         if (!u_con.brokerSpeaksV13()) {
-            setClob(parameterIndex, newCfile(reader, Long.MAX_VALUE));
+            setClob(parameterIndex, copyToClob(reader, Long.MAX_VALUE));
             return;
         }
         bindInternalLobUpload(parameterIndex, CUBRIDInternalLobUpload.fromReader(con, reader, -1));
@@ -894,7 +897,7 @@ public class CUBRIDPreparedStatement extends CUBRIDStatement implements Prepared
             return;
         }
         if (!u_con.brokerSpeaksV13()) {
-            setClob(parameterIndex, newCfile(reader, length));
+            setClob(parameterIndex, copyToClob(reader, length));
             return;
         }
         bindInternalLobUpload(

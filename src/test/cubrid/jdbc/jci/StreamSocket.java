@@ -44,11 +44,14 @@ import java.util.Vector;
 /**
  * A connected socket with no server behind it, like {@code LegTransactionEndNotifyTest}'s: the CAS
  * protocol version and the CAS info of the last reply are what the test sets, requests are kept,
- * and the one reply there is is the one a test queues: a refusal or a body.
+ * and the replies the requests read are the ones a test queues: a refusal or a body for each. Queue
+ * a series of replies before its first request: one added later puts back those already read.
  */
 public final class StreamSocket extends UConnection {
 
     private final ByteArrayOutputStream sent = new ByteArrayOutputStream();
+
+    private final ByteArrayOutputStream replies = new ByteArrayOutputStream();
 
     private int commits;
 
@@ -89,11 +92,12 @@ public final class StreamSocket extends UConnection {
 
     /** The CAS answers the next request with this server error, and the same CAS info. */
     public void refuseNextRequest(final int serverError, final String message) {
-        byte[] text = message.getBytes(StandardCharsets.US_ASCII);
-        ByteBuffer reply = ByteBuffer.allocate(8 + 8 + text.length + 1);
-        reply.putInt(8 + text.length + 1).put(casInfo);
-        reply.putInt(UErrorCode.DBMS_ERROR_INDICATOR).putInt(serverError).put(text).put((byte) 0);
-        input = new UTimedDataInputStream(new ByteArrayInputStream(reply.array()), "cas", 0);
+        replies.reset();
+        queue(refusal(serverError, message));
+    }
+
+    public void thenRefuse(final int serverError, final String message) {
+        queue(refusal(serverError, message));
     }
 
     /**
@@ -101,9 +105,12 @@ public final class StreamSocket extends UConnection {
      * info.
      */
     public void replyNext(final byte[] body) {
-        ByteBuffer reply = ByteBuffer.allocate(8 + 4 + body.length);
-        reply.putInt(4 + body.length).put(casInfo).putInt(0).put(body);
-        input = new UTimedDataInputStream(new ByteArrayInputStream(reply.array()), "cas", 0);
+        replies.reset();
+        queue(reply(0, body));
+    }
+
+    public void thenReply(final byte[] body) {
+        queue(reply(0, body));
     }
 
     /**
@@ -125,19 +132,19 @@ public final class StreamSocket extends UConnection {
      * The CAS answers the next NEW_LOB request with this LOB handle, its size as the result code.
      */
     public void replyNewLob(final byte[] packedLobHandle) {
-        ByteBuffer reply = ByteBuffer.allocate(8 + 4 + packedLobHandle.length);
-        reply.putInt(4 + packedLobHandle.length).put(casInfo);
-        reply.putInt(packedLobHandle.length).put(packedLobHandle);
-        input = new UTimedDataInputStream(new ByteArrayInputStream(reply.array()), "cas", 0);
+        replies.reset();
+        queue(reply(packedLobHandle.length, packedLobHandle));
     }
 
     /** The CAS is gone: the next request reads end of stream where its reply should be. */
     public void loseCas() {
-        input = new UTimedDataInputStream(new ByteArrayInputStream(new byte[0]), "cas", 0);
+        replies.reset();
+        queue(new byte[0]);
     }
 
     /** The connection breaks: reading the next reply fails with this exception. */
     public void failNextReply(final IOException failure) {
+        replies.reset();
         input =
                 new UTimedDataInputStream(
                         new InputStream() {
@@ -152,6 +159,7 @@ public final class StreamSocket extends UConnection {
 
     /** Reading the next reply fails with this exception, which the driver does not expect. */
     public void failNextReply(final RuntimeException failure) {
+        replies.reset();
         input =
                 new UTimedDataInputStream(
                         new InputStream() {
@@ -182,6 +190,7 @@ public final class StreamSocket extends UConnection {
                         throw new SocketTimeoutException("Read timed out");
                     }
                 };
+        replies.reset();
         input =
                 new UTimedDataInputStream(
                         new SequenceInputStream(new ByteArrayInputStream(header.array()), silence),
@@ -196,9 +205,7 @@ public final class StreamSocket extends UConnection {
      */
     public void stallNextReplyBodyThenReply(final byte[] body) {
         ByteBuffer header = ByteBuffer.allocate(8).putInt(4).put(casInfo);
-        ByteBuffer reply = ByteBuffer.allocate(8 + 4 + body.length);
-        reply.putInt(4 + body.length).put(casInfo).putInt(0).put(body);
-        final InputStream next = new ByteArrayInputStream(reply.array());
+        final InputStream next = new ByteArrayInputStream(reply(0, body));
         InputStream stallOnce =
                 new InputStream() {
                     private boolean stalled;
@@ -217,6 +224,7 @@ public final class StreamSocket extends UConnection {
                         throw new SocketTimeoutException("Read timed out");
                     }
                 };
+        replies.reset();
         input =
                 new UTimedDataInputStream(
                         new SequenceInputStream(
@@ -228,6 +236,7 @@ public final class StreamSocket extends UConnection {
 
     /** The broker does not answer whether the CAS is still working on the next request. */
     public void loseBroker() {
+        replies.reset();
         input =
                 new UTimedDataInputStream(new ByteArrayInputStream(new byte[0]), "cas", 0) {
                     @Override
@@ -235,6 +244,27 @@ public final class StreamSocket extends UConnection {
                         throw new UJciException(UErrorCode.ER_TIMEOUT);
                     }
                 };
+    }
+
+    private byte[] refusal(final int serverError, final String message) {
+        byte[] text = message.getBytes(StandardCharsets.US_ASCII);
+        ByteBuffer reply = ByteBuffer.allocate(8 + 8 + text.length + 1);
+        reply.putInt(8 + text.length + 1).put(casInfo);
+        reply.putInt(UErrorCode.DBMS_ERROR_INDICATOR).putInt(serverError).put(text).put((byte) 0);
+        return reply.array();
+    }
+
+    private byte[] reply(final int resultCode, final byte[] body) {
+        ByteBuffer reply = ByteBuffer.allocate(8 + 4 + body.length);
+        reply.putInt(4 + body.length).put(casInfo).putInt(resultCode).put(body);
+        return reply.array();
+    }
+
+    private void queue(final byte[] reply) {
+        replies.write(reply, 0, reply.length);
+        input =
+                new UTimedDataInputStream(
+                        new ByteArrayInputStream(replies.toByteArray()), "cas", 0);
     }
 
     /** Whether the next request reconnects first. */
@@ -298,7 +328,10 @@ public final class StreamSocket extends UConnection {
         }
     }
 
-    protected void closeInternal() {}
+    @Override
+    protected void closeInternal() {
+        isClosed = true;
+    }
 
     public void setAutoCommit(final boolean autoCommit) {
         this.autoCommit = autoCommit;

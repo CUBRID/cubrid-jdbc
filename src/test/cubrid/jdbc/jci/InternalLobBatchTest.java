@@ -151,6 +151,25 @@ public final class InternalLobBatchTest {
         assertArrayEquals(new byte[] {8}, a.read(socket));
     }
 
+    /** An empty value is read with no request, and reading on over it still asks for more. */
+    @Test
+    public void anEmptyValueIsReadWithNoRequest() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        UInternalLobBatch batch = new UInternalLobBatch();
+        UInternalLobBatch.Value[] v = {
+            batch.add(new byte[] {'0'}, 1),
+            batch.add(LOCATOR_A, 0),
+            batch.add(new byte[] {'1'}, 1),
+            batch.add(new byte[] {'2'}, 1)
+        };
+
+        assertEquals("0", readAsking(socket, v[0], 1));
+        int sent = socket.sent().length;
+        assertArrayEquals(new byte[0], v[1].read(socket));
+        assertEquals("nothing was sent", sent, socket.sent().length);
+        assertEquals("read on", "12", readAsking(socket, v[2], 2));
+    }
+
     /** A value over VALUE_MAX is streamed and joins no batch. */
     @Test
     public void aBigValueJoinsNoBatch() {

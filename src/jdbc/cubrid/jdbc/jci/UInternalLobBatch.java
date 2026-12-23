@@ -79,10 +79,16 @@ public final class UInternalLobBatch {
     private int next = -1; // the value after those the last request asked for
     private int window = 0; // how many the last request asked for
 
-    /* Returns null for a value too big for a batch. */
+    /* Returns null for a value too big for a batch. An empty value has nothing to ask for: it is
+     * read with no request, and takes no place in one. */
     Value add(byte[] locator, long length) {
         if (length > VALUE_MAX) {
             return null;
+        }
+        if (length == 0) {
+            Value empty = new Value(null, locator, 0, -1);
+            empty.content = new byte[0];
+            return empty;
         }
         Value v = new Value(this, locator, (int) length, values.size());
         values.add(v);

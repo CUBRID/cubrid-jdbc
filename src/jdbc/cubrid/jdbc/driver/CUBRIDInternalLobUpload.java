@@ -189,7 +189,7 @@ class CUBRIDInternalLobUpload {
             upload.finish();
             done = true;
         } catch (IOException e) {
-            throw conn.createCUBRIDException(CUBRIDJDBCErrorCode.ioexception_in_stream, e);
+            throw conn.lobStreamFailure(e);
         } finally {
             /* any failure, a RuntimeException from the caller's stream too, must free the session */
             if (!done) {
@@ -231,10 +231,7 @@ class CUBRIDInternalLobUpload {
             w.close();
             done = true;
         } catch (IOException e) {
-            if (e.getCause() instanceof SQLException) {
-                throw (SQLException) e.getCause();
-            }
-            throw conn.createCUBRIDException(CUBRIDJDBCErrorCode.ioexception_in_stream, e);
+            throw conn.lobStreamFailure(e);
         } finally {
             if (!done) {
                 upload.abort();

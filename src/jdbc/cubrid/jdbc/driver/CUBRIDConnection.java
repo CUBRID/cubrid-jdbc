@@ -1369,9 +1369,13 @@ public class CUBRIDConnection implements Connection {
         return e;
     }
 
-    SQLException lobStreamFailure(IOException e) {
-        if (e.getCause() instanceof SQLException) {
-            return (SQLException) e.getCause();
+    /**
+     * A stream to bind can fail with another driver's SQLException as its cause. That one stays the
+     * cause, or its error code would be read as one of this driver's.
+     */
+    CUBRIDException lobStreamFailure(IOException e) {
+        if (e.getCause() instanceof CUBRIDException) {
+            return (CUBRIDException) e.getCause();
         }
         return createCUBRIDException(CUBRIDJDBCErrorCode.ioexception_in_stream, e);
     }

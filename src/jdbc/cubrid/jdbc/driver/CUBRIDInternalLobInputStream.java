@@ -32,6 +32,7 @@
 package cubrid.jdbc.driver;
 
 import cubrid.jdbc.jci.UConnection;
+import cubrid.jdbc.jci.UError;
 import cubrid.jdbc.jci.UStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -113,8 +114,8 @@ public class CUBRIDInternalLobInputStream extends InputStream {
      * The server's error (code and message) rides along as the cause, so the Clob/Blob can rethrow
      * it as is through {@link CUBRIDConnection#lobStreamFailure}.
      */
-    private IOException serverFailure(String what) {
-        SQLException cause = new CUBRIDException(uconn.getRecentError());
+    private IOException serverFailure(String what, UError error) {
+        SQLException cause = new CUBRIDException(error);
         return new IOException(what + ": " + cause.getMessage(), cause);
     }
 
@@ -143,37 +144,47 @@ public class CUBRIDInternalLobInputStream extends InputStream {
         int[] reply = new int[2];
         int got = 0;
         int flags = 0;
+        UError error;
         if (opened) {
-            /* a failed read leaves the handle to close(): released already, unless the request never ran */
-            got =
-                    uconn.getStream()
-                            .read(handle, chunk, 0, want, UStream.FLAG_RELEASE_AT_EOF, reply);
+            // Another thread's request on the connection replaces the error once the lock is free.
+            synchronized (uconn) {
+                got =
+                        uconn.getStream()
+                                .read(handle, chunk, 0, want, UStream.FLAG_RELEASE_AT_EOF, reply);
+                error = uconn.getRecentError();
+            }
             if (got >= 0) {
                 flags = reply[0];
-            } else if (uconn.getRecentError().getJdbcErrorCode() == ER_STREAM_NOT_OPEN) {
+            } else if (error.getJdbcErrorCode() == ER_STREAM_NOT_OPEN) {
                 /* its transaction ended (a commit, or another statement in auto-commit): open the
                  * value again from here, so the read goes on as a develop LOB read does */
                 handle = 0;
                 opened = false;
             } else {
-                throw serverFailure("cannot read the internal LOB stream");
+                /* a failed read leaves the handle to close(): released already, unless the request
+                 * never ran */
+                throw serverFailure("cannot read the internal LOB stream", error);
             }
         }
         if (!opened) {
             if (chunk == null) {
                 chunk = new byte[CHUNK_SIZE];
             }
-            long opening =
-                    uconn.getStream()
-                            .readOpen(
-                                    STREAM_KIND_INTERNAL_LOB_READ,
-                                    readConfig(),
-                                    want,
-                                    UStream.FLAG_RELEASE_AT_EOF,
-                                    chunk,
-                                    reply);
+            long opening;
+            synchronized (uconn) {
+                opening =
+                        uconn.getStream()
+                                .readOpen(
+                                        STREAM_KIND_INTERNAL_LOB_READ,
+                                        readConfig(),
+                                        want,
+                                        UStream.FLAG_RELEASE_AT_EOF,
+                                        chunk,
+                                        reply);
+                error = uconn.getRecentError();
+            }
             if (opening < 0) {
-                throw serverFailure("cannot open the internal LOB stream");
+                throw serverFailure("cannot open the internal LOB stream", error);
             }
             opened = true;
             handle = opening;

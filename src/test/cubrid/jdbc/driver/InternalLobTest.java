@@ -32,6 +32,7 @@ package cubrid.jdbc.driver;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -42,6 +43,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.sql.Blob;
@@ -78,6 +80,55 @@ public final class InternalLobTest {
         SQLException clobError =
                 assertThrows(SQLException.class, () -> storedClob(conn, 10).getSubString(1, 5));
         assertEquals(SOME_SERVER_ERROR, clobError.getErrorCode());
+    }
+
+    @Test
+    public void aServerErrorInReadingAValueToBindKeepsItsCode() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        CUBRIDConnection conn = connection(socket);
+
+        socket.refuseNextRequest(SOME_SERVER_ERROR, "no such locator");
+        SQLException blobError =
+                assertThrows(
+                        SQLException.class,
+                        () -> CUBRIDInternalLobUpload.of(conn, storedBlob(conn)));
+        assertEquals(SOME_SERVER_ERROR, blobError.getErrorCode());
+
+        socket.refuseNextRequest(SOME_SERVER_ERROR, "no such locator");
+        SQLException clobError =
+                assertThrows(
+                        SQLException.class,
+                        () -> CUBRIDInternalLobUpload.of(conn, storedClob(conn, 10)));
+        assertEquals(SOME_SERVER_ERROR, clobError.getErrorCode());
+    }
+
+    @Test
+    public void anotherDriversErrorInAValueToBindStaysTheCause() throws Exception {
+        CUBRIDConnection conn = connection(new StreamSocket(UConnection.PROTOCOL_V13, 0));
+        IOException failure = new IOException(new SQLException("no such LOB", "99999", 22922));
+        InputStream in =
+                new InputStream() {
+                    @Override
+                    public int read() throws IOException {
+                        throw failure;
+                    }
+                };
+
+        SQLException blobError =
+                assertThrows(
+                        SQLException.class,
+                        () -> CUBRIDInternalLobUpload.fromStream(conn, true, in, -1));
+        assertEquals(CUBRIDJDBCErrorCode.ioexception_in_stream, blobError.getErrorCode());
+        assertSame(failure, blobError.getCause());
+
+        SQLException clobError =
+                assertThrows(
+                        SQLException.class,
+                        () ->
+                                CUBRIDInternalLobUpload.fromReader(
+                                        conn, new InputStreamReader(in), -1));
+        assertEquals(CUBRIDJDBCErrorCode.ioexception_in_stream, clobError.getErrorCode());
+        assertSame(failure, clobError.getCause());
     }
 
     @Test

@@ -140,7 +140,9 @@ public class CUBRIDBlob implements Blob {
             try {
                 return readOn(length);
             } catch (SQLException e) {
-                /* the cursor is gone with its transaction; start over below */
+                if (!conn.canReadLobAgain(e)) {
+                    throw e;
+                }
                 closeSeqStream();
             }
         } else {

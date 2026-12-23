@@ -246,7 +246,9 @@ public class CUBRIDClob implements Clob {
             try {
                 return readOn(length);
             } catch (SQLException e) {
-                /* the cursor is gone with its transaction; start over below */
+                if (!conn.canReadLobAgain(e)) {
+                    throw e;
+                }
                 closeSeqReader();
             }
         } else {
@@ -280,15 +282,17 @@ public class CUBRIDClob implements Clob {
 
     private String readOn(int length) throws SQLException {
         String s;
+        boolean ended;
         try {
             s = readChars(seqReader, length);
+            ended = s.length() < length || atEnd();
         } catch (SQLException e) {
             closeSeqReader();
             throw e;
         }
         seqPos += s.length();
         lastEnd = seqPos;
-        if (s.length() < length || atEnd()) {
+        if (ended) {
             knownChars = seqPos - 1;
             closeSeqReader();
         }
@@ -296,7 +300,7 @@ public class CUBRIDClob implements Clob {
     }
 
     /* a window that ends where the value does lets the reader go now */
-    private boolean atEnd() {
+    private boolean atEnd() throws SQLException {
         try {
             int ch = seqReader.read();
             if (ch < 0) {
@@ -304,7 +308,12 @@ public class CUBRIDClob implements Clob {
             }
             seqReader.unread(ch);
         } catch (IOException e) {
-            /* left to the next window, which starts over if the reader is gone */
+            SQLException failure = conn.lobStreamFailure(e);
+            if (!conn.canReadLobAgain(failure)) {
+                throw failure;
+            }
+            // This window is complete, so the caller gets it. The next one finds the download gone
+            // and starts another.
         }
         return false;
     }

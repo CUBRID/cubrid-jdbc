@@ -1095,6 +1095,18 @@ public class CUBRIDConnection implements Connection {
         }
     }
 
+    /**
+     * Outside auto-commit an error can mean a rollback. Reading the value again would hide it, and
+     * the application would then commit a transaction that had lost its earlier changes.
+     */
+    boolean canReadLobAgain(SQLException e) throws SQLException {
+        int code = e.getErrorCode();
+        boolean closedByDriver =
+                code == UErrorCode.ER_IS_CLOSED
+                        || code == CUBRIDJDBCErrorCode.ioexception_in_stream;
+        return getAutoCommit() || closedByDriver;
+    }
+
     public synchronized byte[] lobNew(int lobType) throws SQLException {
         checkIsOpen();
         byte[] packedLobHandle = null;

@@ -153,12 +153,27 @@ class CUBRIDInternalLobUpload {
         }
         if (value instanceof CUBRIDClob) {
             /* the stored bytes as they are, not decoded and encoded again */
-            return fromStream(conn, false, ((CUBRIDClob) value).getAsciiStream(), -1);
+            InputStream in = ((CUBRIDClob) value).getAsciiStream();
+            try {
+                return fromStream(conn, false, in, -1);
+            } finally {
+                CUBRIDConnection.closeLobStreamQuietly(in);
+            }
         }
         if (value instanceof Clob) {
-            return fromReader(conn, ((Clob) value).getCharacterStream(), -1);
+            Reader in = ((Clob) value).getCharacterStream();
+            try {
+                return fromReader(conn, in, -1);
+            } finally {
+                CUBRIDConnection.closeLobStreamQuietly(in);
+            }
         }
-        return fromStream(conn, true, ((Blob) value).getBinaryStream(), -1);
+        InputStream in = ((Blob) value).getBinaryStream();
+        try {
+            return fromStream(conn, true, in, -1);
+        } finally {
+            CUBRIDConnection.closeLobStreamQuietly(in);
+        }
     }
 
     /* Streams in as one value and returns it finished; length < 0 reads to the end. */

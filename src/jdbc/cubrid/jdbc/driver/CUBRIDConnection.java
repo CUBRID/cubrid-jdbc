@@ -1383,7 +1383,7 @@ public class CUBRIDConnection implements Connection {
     static void closeLobStreamQuietly(Closeable stream) {
         try {
             stream.close();
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             // An exception from here would replace the caller's own result or error.
         }
     }

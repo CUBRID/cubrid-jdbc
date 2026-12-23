@@ -213,7 +213,7 @@ public class CUBRIDClob implements Clob {
         } catch (IOException e) {
             throw conn.lobStreamFailure(e);
         } finally {
-            closeQuietly(in);
+            CUBRIDConnection.closeLobStreamQuietly(in);
         }
         knownChars = count;
     }
@@ -235,7 +235,7 @@ public class CUBRIDClob implements Clob {
             try {
                 return readChars(in, length);
             } finally {
-                closeQuietly(in);
+                CUBRIDConnection.closeLobStreamQuietly(in);
             }
         }
 
@@ -268,7 +268,7 @@ public class CUBRIDClob implements Clob {
                 }
                 return s;
             } finally {
-                closeQuietly(in);
+                CUBRIDConnection.closeLobStreamQuietly(in);
             }
         }
         seqReader = new PushbackReader(in, 1);
@@ -330,16 +330,8 @@ public class CUBRIDClob implements Clob {
     private void closeSeqReader() {
         if (seqReader != null) {
             conn.dropSeqReader(seqReader);
-            closeQuietly(seqReader);
+            CUBRIDConnection.closeLobStreamQuietly(seqReader);
             seqReader = null;
-        }
-    }
-
-    private static void closeQuietly(Reader in) {
-        try {
-            in.close();
-        } catch (IOException e) {
-            /* the read already produced its result; a failed close adds nothing the caller can act on */
         }
     }
 
@@ -395,7 +387,7 @@ public class CUBRIDClob implements Clob {
                     toSkip -= skipped;
                 }
             } catch (IOException e) {
-                closeQuietly(in);
+                CUBRIDConnection.closeLobStreamQuietly(in);
                 throw conn.lobStreamFailure(e);
             }
         }

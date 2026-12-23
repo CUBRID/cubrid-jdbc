@@ -1074,11 +1074,7 @@ public class CUBRIDConnection implements Connection {
             }
         }
         if (evicted != null) {
-            try {
-                evicted.close();
-            } catch (IOException e) {
-                /* a handle the release could not drop goes with its transaction */
-            }
+            closeLobStreamQuietly(evicted);
         }
     }
 
@@ -1366,6 +1362,14 @@ public class CUBRIDConnection implements Connection {
             return (SQLException) e.getCause();
         }
         return createCUBRIDException(CUBRIDJDBCErrorCode.ioexception_in_stream, e);
+    }
+
+    static void closeLobStreamQuietly(Closeable stream) {
+        try {
+            stream.close();
+        } catch (IOException e) {
+            // An exception from here would replace the caller's own result or error.
+        }
     }
 
     /* JDK 1.6 */

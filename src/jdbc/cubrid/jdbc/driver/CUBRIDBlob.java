@@ -132,7 +132,7 @@ public class CUBRIDBlob implements Blob {
             try {
                 return readBytes(in, length);
             } finally {
-                closeQuietly(in);
+                CUBRIDConnection.closeLobStreamQuietly(in);
             }
         }
 
@@ -155,7 +155,7 @@ public class CUBRIDBlob implements Blob {
                 lastEnd = pos + b.length;
                 return b;
             } finally {
-                closeQuietly(in);
+                CUBRIDConnection.closeLobStreamQuietly(in);
             }
         }
         seqStream = getBinaryStream(pos, remaining);
@@ -207,16 +207,8 @@ public class CUBRIDBlob implements Blob {
     private void closeSeqStream() {
         if (seqStream != null) {
             conn.dropSeqReader(seqStream);
-            closeQuietly(seqStream);
+            CUBRIDConnection.closeLobStreamQuietly(seqStream);
             seqStream = null;
-        }
-    }
-
-    private static void closeQuietly(InputStream in) {
-        try {
-            in.close();
-        } catch (IOException e) {
-            /* the read already produced its result; a failed close adds nothing the caller can act on */
         }
     }
 

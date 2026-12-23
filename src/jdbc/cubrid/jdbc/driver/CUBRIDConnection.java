@@ -1100,11 +1100,16 @@ public class CUBRIDConnection implements Connection {
      * the application would then commit a transaction that had lost its earlier changes.
      */
     boolean canReadLobAgain(SQLException e) throws SQLException {
+        /* After a timeout or abort, keep the caller's error, not getAutoCommit()'s. */
+        if (isPhysicalConnectionClosed()) {
+            return false;
+        }
+
         int code = e.getErrorCode();
         boolean closedByDriver =
                 code == UErrorCode.ER_IS_CLOSED
                         || code == CUBRIDJDBCErrorCode.ioexception_in_stream;
-        return getAutoCommit() || closedByDriver;
+        return closedByDriver || getAutoCommit();
     }
 
     public synchronized byte[] lobNew(int lobType) throws SQLException {

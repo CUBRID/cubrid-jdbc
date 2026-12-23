@@ -77,6 +77,9 @@ public class UStatement implements AutoCloseable {
     private static final byte OLD_TRUE = -128, TRUE = 1, FALSE = 0;
     private static final int DEFAULT_FETCH_SIZE = 100;
 
+    /* what one request carries of small BLOB/CLOB values, in bytes: takesInternalLob () */
+    private static final int LOB_CONTENT_MAX = 16 * 1024 * 1024;
+
     private static final byte EXEC_FLAG_ASYNC = 0x01,
             EXEC_FLAG_QUERY_ALL = 0x02,
             EXEC_FLAG_QUERY_INFO = 0x04,
@@ -529,6 +532,37 @@ public class UStatement implements AutoCloseable {
         bindValue(index, UUType.U_TYPE_OBJECT, oid);
     }
 
+    /* Does a small BLOB/CLOB of this size still go with the statement, in place of what is bound at
+     * index? A request carries the content of a whole batch, so past LOB_CONTENT_MAX values are
+     * uploaded, as bigger ones are. */
+    public boolean takesInternalLob(int index, int size) {
+        long bytes = (bindParameter == null) ? 0 : bindParameter.lobContentBytesBut(index);
+        return bytes + batchedLobContentBytes() + size <= LOB_CONTENT_MAX;
+    }
+
+    private long batchedLobContentBytes() {
+        return (batchParameter == null || batchParameter.isEmpty())
+                ? 0
+                : batchParameter.get(batchParameter.size() - 1).lobContentBytes;
+    }
+
+    /* A BLOB/CLOB value small enough to go with the statement, as a string does. */
+    public void bindInternalLob(int index, boolean blob, byte[] content) {
+        bindValue(
+                index,
+                blob ? UUType.U_TYPE_BLOB : UUType.U_TYPE_CLOB,
+                new InternalLobContent(content));
+    }
+
+    /* Told from the byte[] an updatable result set gives a BLOB/CLOB column, which is refused. */
+    static final class InternalLobContent {
+        final byte[] bytes;
+
+        InternalLobContent(byte[] bytes) {
+            this.bytes = bytes;
+        }
+    }
+
     /* Each upload is made for one binding, so it is released if discarded before an execute. */
     public void bindInternalLobUpload(int index, boolean blob, long token, long dataLength) {
         InternalLobUpload v = internalLobUpload(blob, token, dataLength);
@@ -597,6 +631,7 @@ public class UStatement implements AutoCloseable {
         if (batchParameter == null) {
             batchParameter = new ArrayList<UBindParameter>();
         }
+        bindParameter.lobContentBytes += batchedLobContentBytes();
         batchParameter.add(bindParameter);
 
         bindParameter = new UBindParameter(parameterNumber, relatedConnection.getDbmsType());
@@ -2523,10 +2558,11 @@ public class UStatement implements AutoCloseable {
         size = size - typeInfo[2];
         fetchedSize += size;
 
-        return (readData(inBuffer, localType, size, charsetName));
+        return (readData(inBuffer, localType, size, charsetName, index));
     }
 
-    private Object readData(UInputBuffer inBuffer, int dataType, int dataSize, String charsetName)
+    private Object readData(
+            UInputBuffer inBuffer, int dataType, int dataSize, String charsetName, int column)
             throws UJciException {
         switch (dataType) {
             case UUType.U_TYPE_CHAR:
@@ -2584,7 +2620,12 @@ public class UStatement implements AutoCloseable {
                             aArray.setElement(
                                     i,
                                     UDateTimeValue.sqlValueOf(
-                                            readData(inBuffer, baseType, eleSize, charsetName)));
+                                            readData(
+                                                    inBuffer,
+                                                    baseType,
+                                                    eleSize,
+                                                    charsetName,
+                                                    column)));
                     }
                     return aArray;
                 }
@@ -2608,9 +2649,9 @@ public class UStatement implements AutoCloseable {
                 return inBuffer.readCfile(dataSize, relatedConnection.cubridcon);
             case UUType.U_TYPE_BLOB:
                 /* arrives as a locator or inline content; only a server with internal LOBs sends it */
-                return inBuffer.readInternalBlob(dataSize, relatedConnection.cubridcon);
+                return inBuffer.readInternalBlob(dataSize, relatedConnection.cubridcon, column);
             case UUType.U_TYPE_CLOB:
-                return inBuffer.readInternalClob(dataSize, relatedConnection.cubridcon);
+                return inBuffer.readInternalClob(dataSize, relatedConnection.cubridcon, column);
             case UUType.U_TYPE_NULL:
                 return null;
             default:

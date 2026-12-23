@@ -789,9 +789,18 @@ public class CUBRIDPreparedStatement extends CUBRIDStatement implements Prepared
     private void bindInternalLobUpload(int parameterIndex, CUBRIDInternalLobUpload upload)
             throws SQLException {
         long token = upload.finish();
+        byte[] content = upload.content();
+        if (content != null && !u_stmt.takesInternalLob(parameterIndex - 1, content.length)) {
+            token = upload.uploadContent();
+            content = null;
+        }
         synchronized (u_stmt) {
-            u_stmt.bindInternalLobUpload(
-                    parameterIndex - 1, upload.isBlob(), token, upload.length());
+            if (content != null) {
+                u_stmt.bindInternalLob(parameterIndex - 1, upload.isBlob(), content);
+            } else {
+                u_stmt.bindInternalLobUpload(
+                        parameterIndex - 1, upload.isBlob(), token, upload.length());
+            }
             error = u_stmt.getRecentError();
         }
         checkBindError();

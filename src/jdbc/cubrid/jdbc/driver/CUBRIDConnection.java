@@ -833,9 +833,15 @@ public class CUBRIDConnection implements Connection {
 
     boolean isSchemaSupported() throws SQLException {
         synchronized (u_con) {
-            boolean support;
+            connectIfNeverConnected();
+            return u_con.supportSchema();
+        }
+    }
+
+    private void connectIfNeverConnected() throws SQLException {
+        synchronized (u_con) {
             try {
-                support = u_con.supportSchema();
+                u_con.connectIfNeverConnected();
             } catch (IllegalArgumentException e) {
                 throw createCUBRIDException(u_con.createConnectError(e));
             }
@@ -843,8 +849,6 @@ public class CUBRIDConnection implements Connection {
             if (recentError.getErrorCode() != UErrorCode.ER_NO_ERROR) {
                 throw createCUBRIDException(recentError);
             }
-
-            return support;
         }
     }
 

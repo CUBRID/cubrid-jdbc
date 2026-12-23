@@ -51,6 +51,17 @@ public final class UErrorTest {
         assertSame(reset, new UError(error).getCause());
     }
 
+    @Test
+    public void anUnknownErrorKeepsItsCause() {
+        UError error = new UError((UConnection) null);
+        IllegalStateException unexpected = new IllegalStateException();
+
+        new UJciException(UErrorCode.ER_UNKNOWN, unexpected).toUError(error);
+
+        assertEquals(UErrorCode.ER_UNKNOWN, error.getJdbcErrorCode());
+        assertSame(unexpected, error.getCause());
+    }
+
     /** A retry the server refuses does not report the first attempt's exception as its cause. */
     @Test
     public void aServerErrorSetAfterwardsHasNoCause() {

@@ -138,7 +138,11 @@ public class UError {
     }
 
     void setErrorMessage(int code, String addMessage) {
-        setErrorCode(code);
+        setErrorMessage(code, addMessage, null);
+    }
+
+    void setErrorMessage(int code, String addMessage, Throwable cause) {
+        setErrorCode(code, cause);
         errorMessage += ":" + addMessage;
     }
 

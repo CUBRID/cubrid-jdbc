@@ -32,6 +32,7 @@
 package cubrid.jdbc.driver;
 
 import cubrid.jdbc.jci.UConnection;
+import cubrid.jdbc.jci.UError;
 import cubrid.jdbc.jci.UErrorCode;
 import java.io.PrintStream;
 import javax.transaction.xa.XAException;
@@ -159,8 +160,9 @@ public class CUBRIDXAResource implements XAResource {
 
             synchronized (ucon) {
                 ucon.xa_prepare(xid);
-                if (ucon.getRecentError().getErrorCode() != UErrorCode.ER_NO_ERROR)
-                    throw new XAException(XAException.XAER_RMERR);
+                UError error = ucon.getRecentError();
+                if (error.getErrorCode() != UErrorCode.ER_NO_ERROR)
+                    throw xaException(XAException.XAER_RMERR, new CUBRIDException(error));
             }
 
             xidInfo.status = CUBRIDXidInfo.STATUS_PREPARED;
@@ -182,8 +184,9 @@ public class CUBRIDXAResource implements XAResource {
         }
 
         Xid[] xid = ucon.xa_recover();
-        if (ucon.getRecentError().getErrorCode() != UErrorCode.ER_NO_ERROR)
-            throw new XAException(XAException.XAER_RMERR);
+        UError error = ucon.getRecentError();
+        if (error.getErrorCode() != UErrorCode.ER_NO_ERROR)
+            throw xaException(XAException.XAER_RMERR, new CUBRIDException(error));
 
         for (int i = 0; i < xid.length; i++) {
             CUBRIDXidInfo xidInfo = new CUBRIDXidInfo(xid[i], null, CUBRIDXidInfo.STATUS_RECOVERED);
@@ -283,8 +286,9 @@ public class CUBRIDXAResource implements XAResource {
             if (status == CUBRIDXidInfo.STATUS_RECOVERED) ucon.xa_endTransaction(xid, type);
             else ucon.endTransaction(type);
 
-            if (ucon.getRecentError().getErrorCode() != UErrorCode.ER_NO_ERROR)
-                throw new XAException(XAException.XAER_RMFAIL);
+            UError error = ucon.getRecentError();
+            if (error.getErrorCode() != UErrorCode.ER_NO_ERROR)
+                throw xaException(XAException.XAER_RMFAIL, new CUBRIDException(error));
         }
 
         ucon = xacon.xa_end_tran(ucon);
@@ -293,5 +297,11 @@ public class CUBRIDXAResource implements XAResource {
                 ucon.close();
             }
         }
+    }
+
+    private static XAException xaException(int errorCode, Throwable cause) {
+        XAException e = new XAException(errorCode);
+        e.initCause(cause);
+        return e;
     }
 }

@@ -31,8 +31,6 @@
 
 package cubrid.jdbc.driver;
 
-import cubrid.jdbc.jci.UConnection;
-import cubrid.jdbc.jci.UJCIManager;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Properties;
@@ -88,15 +86,7 @@ public class CUBRIDDataSource extends CUBRIDDataSourceBase
                 if (passwd == null) {
                     passwd = getPassword();
                 }
-                UConnection u_con =
-                        UJCIManager.connect(
-                                getServerName(),
-                                getPortNumber(),
-                                getDatabaseName(),
-                                username,
-                                passwd,
-                                getDataSourceID(username));
-                con = new CUBRIDConnection(u_con, null, username);
+                con = new CUBRIDConnection(connectToServer(username, passwd), null, username);
             }
             writeLog("getConnection(" + username + ")");
         } else {

@@ -135,6 +135,10 @@ public final class InvalidPortTest {
         assertCannotConnect(() -> conn.setLockTimeout(1));
         assertCannotConnect(() -> conn.setCASChangeMode(CUBRIDConnection.CAS_CHANGE_MODE_KEEP));
         assertCannotConnect(() -> conn.getSchema());
+        assertCannotConnect(() -> conn.createBlob());
+        assertCannotConnect(() -> conn.createClob());
+        assertCannotConnect(() -> conn.createBfile());
+        assertCannotConnect(() -> conn.createCfile());
         conn.setAutoCommit(false);
         assertCannotConnect(() -> conn.setSavepoint());
         assertCannotConnect(() -> conn.rollback(new CUBRIDSavepoint(conn, "sp")));

@@ -961,6 +961,7 @@ public class CUBRIDConnection implements Connection {
      * external LOB, its only BLOB. */
     public Blob createBlob() throws SQLException {
         checkIsOpen();
+        connectIfNeverConnected();
         if (!u_con.brokerSpeaksV13()) {
             return new CUBRIDBfile(this);
         }
@@ -971,6 +972,7 @@ public class CUBRIDConnection implements Connection {
     /* JDK 1.6. Held and sent like createBlob (). */
     public Clob createClob() throws SQLException {
         checkIsOpen();
+        connectIfNeverConnected();
         if (!u_con.brokerSpeaksV13()) {
             return new CUBRIDCfile(this, getUConnection().getCharset());
         }
@@ -994,6 +996,7 @@ public class CUBRIDConnection implements Connection {
     }
 
     private void checkBrokerHasFileLob() throws SQLException {
+        connectIfNeverConnected();
         synchronized (u_con) {
             if (!u_con.refuseFileLob()) {
                 return;

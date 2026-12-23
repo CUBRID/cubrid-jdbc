@@ -41,63 +41,36 @@ import java.util.List;
  * no stream: as many as the application has been reading one after another, starting from the value
  * alone.
  */
-public final class UInternalLobBatch {
-    /* A value of at most this many bytes is read whole, and bound by its content: the server's
-     * INTERNAL_LOB_NO_STREAM_MAX. */
-    public static final int VALUE_MAX = 64 * 1024;
+final class UInternalLobBatch {
     /* what one request takes: INTERNAL_LOB_READ_MAX_COUNT, INTERNAL_LOB_READ_MAX_BYTES. The server may
      * give fewer: the others are read with a stream, as a value it does not give. */
     private static final int COUNT_MAX = 1024;
     private static final int BYTES_MAX = 1024 * 1024;
 
-    public static final class Value {
-        final byte[] locator;
-        final int length;
-        private final int index; // in the column's values
-        private volatile byte[] content = null;
-        private volatile UInternalLobBatch batch; // null once asked for, set after content
-
-        private Value(UInternalLobBatch batch, byte[] locator, int length, int index) {
-            this.batch = batch;
-            this.locator = locator;
-            this.length = length;
-            this.index = index;
-        }
-
-        /* The content, or null when the server did not give it: it is then read with a stream. */
-        public byte[] read(UConnection conn) throws SQLException {
-            UInternalLobBatch b = batch;
-            if (b != null) {
-                b.readFrom(this, conn);
-            }
-            return content;
-        }
-    }
-
     /* in fetch order, null once asked for */
-    private final List<Value> values = new ArrayList<Value>();
+    private final List<UInternalLobValue> values = new ArrayList<UInternalLobValue>();
     private int next = -1; // the value after those the last request asked for
     private int window = 0; // how many the last request asked for
 
     /* Returns null for a value too big for a batch. An empty value has nothing to ask for: it is
      * read with no request, and takes no place in one. */
-    Value add(byte[] locator, long length) {
-        if (length > VALUE_MAX) {
+    UInternalLobValue add(byte[] locator, long length) {
+        if (length > UInternalLobValue.VALUE_MAX) {
             return null;
         }
         if (length == 0) {
-            Value empty = new Value(null, locator, 0, -1);
+            UInternalLobValue empty = new UInternalLobValue(null, locator, 0, -1);
             empty.content = new byte[0];
             return empty;
         }
-        Value v = new Value(this, locator, (int) length, values.size());
+        UInternalLobValue v = new UInternalLobValue(this, locator, (int) length, values.size());
         values.add(v);
         return v;
     }
 
     /* Reading on from where the last request ended asks for twice as many: reading all of them takes
      * few requests, reading a few of them brings few values not read. */
-    private synchronized void readFrom(Value first, UConnection conn) throws SQLException {
+    synchronized void readFrom(UInternalLobValue first, UConnection conn) throws SQLException {
         if (first.batch == null) {
             /* another thread's request brought it */
             return;
@@ -113,14 +86,15 @@ public final class UInternalLobBatch {
             to++;
         }
         next = to;
-        List<Value> asked = new ArrayList<Value>(values.subList(first.index, to));
+        List<UInternalLobValue> asked =
+                new ArrayList<UInternalLobValue>(values.subList(first.index, to));
         byte[][] contents = new byte[asked.size()][];
         if (conn.getStream().readValues(asked, contents) < 0) {
             /* not the values' own errors: the request or its transaction failed */
             throw new CUBRIDException(conn.getRecentError());
         }
         for (int i = 0; i < contents.length; i++) {
-            Value v = asked.get(i);
+            UInternalLobValue v = asked.get(i);
             v.content = contents[i];
             v.batch = null;
             values.set(v.index, null);

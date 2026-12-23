@@ -50,7 +50,7 @@ public final class InternalLobBatchTest {
     public void readingOnAsksForMoreAndReadingElsewhereForOne() throws Exception {
         StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
         UInternalLobBatch batch = new UInternalLobBatch();
-        UInternalLobBatch.Value[] v = new UInternalLobBatch.Value[7];
+        UInternalLobValue[] v = new UInternalLobValue[7];
         for (int i = 0; i < v.length; i++) {
             v[i] = batch.add(new byte[] {(byte) ('0' + i)}, 1);
         }
@@ -72,7 +72,7 @@ public final class InternalLobBatchTest {
     }
 
     /* reads v, the server giving each value asked for as one byte; returns the locators asked for */
-    private static String readAsking(StreamSocket socket, UInternalLobBatch.Value v, int count)
+    private static String readAsking(StreamSocket socket, UInternalLobValue v, int count)
             throws SQLException {
         ByteBuffer reply = ByteBuffer.allocate(count * 5);
         for (int i = 0; i < count; i++) {
@@ -99,8 +99,8 @@ public final class InternalLobBatchTest {
     public void aValueNotGivenIsLeftToAStream() throws Exception {
         StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
         UInternalLobBatch batch = new UInternalLobBatch();
-        UInternalLobBatch.Value a = batch.add(LOCATOR_A, 3);
-        UInternalLobBatch.Value b = batch.add(LOCATOR_B, 1);
+        UInternalLobValue a = batch.add(LOCATOR_A, 3);
+        UInternalLobValue b = batch.add(LOCATOR_B, 1);
 
         socket.replyNext(ByteBuffer.allocate(4).putInt(-1).array());
         assertNull(a.read(socket));
@@ -112,7 +112,7 @@ public final class InternalLobBatchTest {
     @Test
     public void contentOfAnotherSizeIsRefused() throws Exception {
         StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
-        UInternalLobBatch.Value a = new UInternalLobBatch().add(LOCATOR_A, 3);
+        UInternalLobValue a = new UInternalLobBatch().add(LOCATOR_A, 3);
 
         socket.replyNext(ByteBuffer.allocate(4 + 2).putInt(2).put(new byte[] {1, 2}).array());
         try {
@@ -138,7 +138,7 @@ public final class InternalLobBatchTest {
     @Test
     public void aFailedRequestLeavesTheValueToBeAskedAgain() throws Exception {
         StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
-        UInternalLobBatch.Value a = new UInternalLobBatch().add(LOCATOR_A, 1);
+        UInternalLobValue a = new UInternalLobBatch().add(LOCATOR_A, 1);
 
         socket.refuseNextRequest(-72, "unilaterally aborted");
         try {
@@ -156,7 +156,7 @@ public final class InternalLobBatchTest {
     public void anEmptyValueIsReadWithNoRequest() throws Exception {
         StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
         UInternalLobBatch batch = new UInternalLobBatch();
-        UInternalLobBatch.Value[] v = {
+        UInternalLobValue[] v = {
             batch.add(new byte[] {'0'}, 1),
             batch.add(LOCATOR_A, 0),
             batch.add(new byte[] {'1'}, 1),
@@ -175,7 +175,7 @@ public final class InternalLobBatchTest {
     public void aBigValueJoinsNoBatch() {
         UInternalLobBatch batch = new UInternalLobBatch();
 
-        assertEquals(UInternalLobBatch.VALUE_MAX, batch.add(LOCATOR_A, 64 * 1024).length);
+        assertEquals(UInternalLobValue.VALUE_MAX, batch.add(LOCATOR_A, 64 * 1024).length);
         assertNull(batch.add(LOCATOR_B, 64 * 1024 + 1));
     }
 }

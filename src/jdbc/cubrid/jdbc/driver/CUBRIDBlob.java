@@ -32,7 +32,7 @@
 package cubrid.jdbc.driver;
 
 import cubrid.jdbc.jci.UGetTypeConvertedValue;
-import cubrid.jdbc.jci.UInternalLobBatch;
+import cubrid.jdbc.jci.UInternalLobValue;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -54,7 +54,7 @@ public class CUBRIDBlob implements Blob {
     private byte[] internalLocator = null;
     private byte[] internalContent = null;
     private long internalLength = 0;
-    private UInternalLobBatch.Value small = null; // a stored value read whole
+    private UInternalLobValue small = null; // a stored value read whole
     private CUBRIDInternalLobUpload upload = null;
 
     /* where getBytes () can go on without starting over: its open stream, the position it delivers
@@ -75,7 +75,7 @@ public class CUBRIDBlob implements Blob {
 
     /* read from a result set: the column carried a locator, not the content */
     public CUBRIDBlob(
-            CUBRIDConnection conn, long byteLength, byte[] locator, UInternalLobBatch.Value small)
+            CUBRIDConnection conn, long byteLength, byte[] locator, UInternalLobValue small)
             throws SQLException {
         if (conn == null || locator == null || byteLength < 0) {
             throw new CUBRIDException(CUBRIDJDBCErrorCode.invalid_value);

@@ -31,7 +31,7 @@
 
 package cubrid.jdbc.driver;
 
-import cubrid.jdbc.jci.UInternalLobBatch;
+import cubrid.jdbc.jci.UInternalLobValue;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -62,7 +62,7 @@ public class CUBRIDClob implements Clob {
     private byte[] internalLocator = null;
     private byte[] internalContent = null;
     private long internalLength = 0;
-    private UInternalLobBatch.Value small = null; // a stored value read whole
+    private UInternalLobValue small = null; // a stored value read whole
     private CUBRIDInternalLobUpload upload = null;
     private Writer uploadWriter = null;
     private long charsWritten = 0;
@@ -92,7 +92,7 @@ public class CUBRIDClob implements Clob {
             long byteLength,
             byte[] locator,
             String charsetName,
-            UInternalLobBatch.Value small)
+            UInternalLobValue small)
             throws SQLException {
         if (conn == null || locator == null || byteLength < 0) {
             throw new CUBRIDException(CUBRIDJDBCErrorCode.invalid_value);

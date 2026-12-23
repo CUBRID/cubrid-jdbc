@@ -238,7 +238,7 @@ public final class UStream {
      * server did not give (gone, or not readable by the user), which a stream read then reports, and
      * for every value when the server has no such request. */
     // UFunctionCode.INTERNAL_LOB_READ
-    int readValues(final List<UInternalLobBatch.Value> values, final byte[][] contents) {
+    int readValues(final List<UInternalLobValue> values, final byte[][] contents) {
         synchronized (conn) {
             if (readsNoValues) {
                 return 0;
@@ -249,7 +249,7 @@ public final class UStream {
                                     UFunctionCode.INTERNAL_LOB_READ,
                                     out -> {
                                         out.addByte(readFlags((byte) 0));
-                                        for (UInternalLobBatch.Value v : values) {
+                                        for (UInternalLobValue v : values) {
                                             out.addBytes(v.locator);
                                         }
                                     },

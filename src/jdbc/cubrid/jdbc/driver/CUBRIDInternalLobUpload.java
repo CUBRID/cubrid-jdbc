@@ -31,7 +31,7 @@
 
 package cubrid.jdbc.driver;
 
-import cubrid.jdbc.jci.UInternalLobBatch;
+import cubrid.jdbc.jci.UInternalLobValue;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -58,7 +58,7 @@ import java.util.Set;
 /**
  * Uploads a BLOB/CLOB bind value through the connection's stream session; {@link #finish()} ends
  * the stream and hands back the upload token a statement binds. A value of at most {@link
- * UInternalLobBatch#VALUE_MAX} bytes opens no stream: the statement binds its content ({@link
+ * UInternalLobValue#VALUE_MAX} bytes opens no stream: the statement binds its content ({@link
  * #content()}), unless it holds too much already ({@link #uploadContent()}).
  *
  * <p>A value read from an InputStream or Reader is sent as it is read. A Blob or Clob made by
@@ -73,7 +73,7 @@ class CUBRIDInternalLobUpload {
     private static final int CONFIG_VERSION = 1;
     private static final int CHUNK_SIZE = 1024 * 1024;
     /* what is read from the caller's stream at a time: made for each value, small ones too */
-    private static final int READ_SIZE = UInternalLobBatch.VALUE_MAX;
+    private static final int READ_SIZE = UInternalLobValue.VALUE_MAX;
 
     private final CUBRIDConnection conn;
     private final boolean blob;
@@ -277,7 +277,7 @@ class CUBRIDInternalLobUpload {
         if (length() > MAX_LENGTH - len) {
             throw conn.createCUBRIDException(CUBRIDJDBCErrorCode.invalid_value, null);
         }
-        if (!held && length() + len > UInternalLobBatch.VALUE_MAX) {
+        if (!held && length() + len > UInternalLobValue.VALUE_MAX) {
             start();
         }
         while (len > 0) {

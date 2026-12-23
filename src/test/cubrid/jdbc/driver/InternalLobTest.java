@@ -38,6 +38,7 @@ import static org.junit.Assert.assertTrue;
 
 import cubrid.jdbc.jci.StreamSocket;
 import cubrid.jdbc.jci.UConnection;
+import cubrid.jdbc.jci.UErrorCode;
 import cubrid.jdbc.jci.UFunctionCode;
 import cubrid.jdbc.jci.UStream;
 import java.io.ByteArrayInputStream;
@@ -436,6 +437,46 @@ public final class InternalLobTest {
         socket.thenReply(readOpenReply(new byte[] {6, 7, 8, 9}));
         SQLException e = assertThrows(SQLException.class, () -> blob.getBytes(7, 3));
         assertEquals(ER_TM_SERVER_DOWN_UNILATERALLY_ABORTED, e.getErrorCode());
+    }
+
+    @Test
+    public void aTimeoutWhileReadingOnInABlobReachesTheCaller() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        Blob blob = blobReadToItsSixthByte(connection(socket), socket);
+
+        socket.stallNextReplyBody();
+        SQLException e = assertThrows(SQLException.class, () -> blob.getBytes(7, 3));
+        assertEquals(UErrorCode.ER_TIMEOUT, e.getErrorCode());
+    }
+
+    @Test
+    public void aTimeoutWhileReadingOnInAClobReachesTheCaller() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        Clob clob = clobReadToItsSixthCharacter(connection(socket), socket);
+
+        socket.stallNextReplyBody();
+        SQLException e = assertThrows(SQLException.class, () -> clob.getSubString(7, 8));
+        assertEquals(UErrorCode.ER_TIMEOUT, e.getErrorCode());
+    }
+
+    @Test
+    public void aTimeoutRightAfterAClobWindowReachesTheCaller() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        Clob clob = clobReadToItsSixthCharacter(connection(socket), socket);
+
+        socket.stallNextReplyBody();
+        SQLException e = assertThrows(SQLException.class, () -> clob.getSubString(7, 4));
+        assertEquals(UErrorCode.ER_TIMEOUT, e.getErrorCode());
+    }
+
+    @Test
+    public void aClobWindowAlreadyReceivedOutlivesItsConnection() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        CUBRIDConnection conn = connection(socket);
+        Clob clob = clobReadToItsSixthCharacter(conn, socket);
+
+        conn.close();
+        assertEquals("ghij", clob.getSubString(7, 4));
     }
 
     /** Reads two windows in a row: the driver keeps a download open only from the second one on. */

@@ -901,7 +901,7 @@ public class UStatement implements AutoCloseable {
         if (firstStmtType == CUBRIDCommandType.CUBRID_STMT_CALL_SP && bindParameter != null) {
             outBuffer.addBytes(bindParameter.paramMode);
         } else {
-            outBuffer.addNull();
+            outBuffer.addOmitted();
         }
 
         /* fetch flag */

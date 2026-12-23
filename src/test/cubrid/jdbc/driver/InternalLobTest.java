@@ -38,17 +38,24 @@ import static org.junit.Assert.assertTrue;
 
 import cubrid.jdbc.jci.StreamSocket;
 import cubrid.jdbc.jci.UConnection;
+import cubrid.jdbc.jci.UFunctionCode;
 import cubrid.jdbc.jci.UStream;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.CharArrayReader;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.Reader;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.sql.Blob;
 import java.sql.Clob;
 import java.sql.SQLException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import javax.sql.rowset.serial.SerialBlob;
+import javax.sql.rowset.serial.SerialClob;
 import org.junit.Test;
 
 public final class InternalLobTest {
@@ -56,8 +63,19 @@ public final class InternalLobTest {
     private static final byte[] LOCATOR = "lob:1".getBytes(StandardCharsets.US_ASCII);
     private static final long HANDLE = 77;
     private static final int STILL_OPEN = 0;
+    private static final int LARGE_VALUE_LENGTH = 100 * 1024;
 
+    private static final byte[] RELEASE_REQUEST =
+            ByteBuffer.allocate(Byte.BYTES + Integer.BYTES + Long.BYTES)
+                    .put(UFunctionCode.STREAM_RELEASE.getCode())
+                    .putInt(Long.BYTES)
+                    .putLong(HANDLE)
+                    .array();
     private static final byte[] RELEASE_REPLY = {};
+
+    private static final byte[] UPLOAD_INIT_REPLY = {};
+    private static final byte[] UPLOAD_DATA_REPLY = {};
+    private static final byte[] UPLOAD_END_REPLY = new byte[Long.BYTES];
 
     private static final int SOME_SERVER_ERROR = -1234;
     private static final int ER_STREAM_NOT_OPEN = -1218;
@@ -129,6 +147,111 @@ public final class InternalLobTest {
                                         conn, new InputStreamReader(in), -1));
         assertEquals(CUBRIDJDBCErrorCode.ioexception_in_stream, clobError.getErrorCode());
         assertSame(failure, clobError.getCause());
+    }
+
+    @Test
+    public void aBlobCopyCutShortReleasesItsDownload() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        CUBRIDConnection conn = connection(socket);
+        socket.replyNext(readOpenReply(ascii("abc"), STILL_OPEN));
+        socket.thenRefuse(SOME_SERVER_ERROR, "no upload");
+        socket.thenReply(RELEASE_REPLY);
+
+        SQLException e =
+                assertThrows(
+                        SQLException.class,
+                        () -> CUBRIDInternalLobUpload.of(conn, storedBlob(conn)));
+        assertEquals(SOME_SERVER_ERROR, e.getErrorCode());
+        assertTrue(hasSent(socket, RELEASE_REQUEST));
+    }
+
+    @Test
+    public void aClobCopyCutShortReleasesItsDownload() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        CUBRIDConnection conn = connection(socket);
+        socket.replyNext(readOpenReply(ascii("abc"), STILL_OPEN));
+        socket.thenRefuse(SOME_SERVER_ERROR, "no upload");
+        socket.thenReply(RELEASE_REPLY);
+
+        SQLException e =
+                assertThrows(
+                        SQLException.class,
+                        () -> CUBRIDInternalLobUpload.of(conn, storedClob(conn, 10)));
+        assertEquals(SOME_SERVER_ERROR, e.getErrorCode());
+        assertTrue(hasSent(socket, RELEASE_REQUEST));
+    }
+
+    @Test
+    public void aCopyOfAnotherDriversClobClosesItsReader() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        AtomicBoolean closed = new AtomicBoolean();
+        char[] text = new char[LARGE_VALUE_LENGTH];
+        Clob other =
+                new SerialClob(text) {
+                    @Override
+                    public Reader getCharacterStream() {
+                        return new CharArrayReader(text) {
+                            @Override
+                            public void close() {
+                                closed.set(true);
+                            }
+                        };
+                    }
+                };
+        socket.refuseNextRequest(SOME_SERVER_ERROR, "no upload");
+
+        SQLException e =
+                assertThrows(
+                        SQLException.class,
+                        () -> CUBRIDInternalLobUpload.of(connection(socket), other));
+        assertEquals(SOME_SERVER_ERROR, e.getErrorCode());
+        assertTrue(closed.get());
+    }
+
+    @Test
+    public void aCopyOfAnotherDriversBlobOutlivesItsFailureToClose() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        byte[] content = new byte[LARGE_VALUE_LENGTH];
+        Blob other =
+                new SerialBlob(content) {
+                    @Override
+                    public InputStream getBinaryStream() {
+                        return new ByteArrayInputStream(content) {
+                            @Override
+                            public void close() throws IOException {
+                                throw new IOException("cannot close");
+                            }
+                        };
+                    }
+                };
+        socket.replyNext(UPLOAD_INIT_REPLY);
+        socket.thenReply(UPLOAD_DATA_REPLY);
+        socket.thenReply(UPLOAD_END_REPLY);
+
+        assertTrue(CUBRIDInternalLobUpload.of(connection(socket), other).isFinished());
+    }
+
+    @Test
+    public void aCopyOfAnotherDriversBlobOutlivesARuntimeExceptionInItsClose() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        byte[] content = new byte[LARGE_VALUE_LENGTH];
+        Blob other =
+                new SerialBlob(content) {
+                    @Override
+                    public InputStream getBinaryStream() {
+                        return new ByteArrayInputStream(content) {
+                            @Override
+                            public void close() {
+                                throw new IllegalStateException("cannot close");
+                            }
+                        };
+                    }
+                };
+        socket.replyNext(UPLOAD_INIT_REPLY);
+        socket.thenReply(UPLOAD_DATA_REPLY);
+        socket.thenReply(UPLOAD_END_REPLY);
+
+        assertTrue(CUBRIDInternalLobUpload.of(connection(socket), other).isFinished());
     }
 
     @Test

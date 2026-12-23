@@ -51,6 +51,7 @@ import java.net.SocketTimeoutException;
 import java.security.KeyStore;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.StringTokenizer;
 
 public class UClientSideConnection extends UConnection {
@@ -525,13 +526,80 @@ public class UClientSideConnection extends UConnection {
     }
 
     private void setConnectInfo(String info) throws UJciException {
-        StringTokenizer st = new StringTokenizer(info, ":");
+        StringTokenizer st = splitHostPort(info);
+        casIp = st.nextToken();
+        casPort = Integer.valueOf(st.nextToken()).intValue();
+    }
+
+    /** An altHosts entry split into its host and port tokens. */
+    private StringTokenizer splitHostPort(String hostPort) throws UJciException {
+        StringTokenizer st = new StringTokenizer(hostPort, ":");
         if (st.countTokens() != 2) {
             throw createJciException(UErrorCode.ER_CONNECTION);
         }
+        return st;
+    }
 
-        casIp = st.nextToken();
-        casPort = Integer.valueOf(st.nextToken()).intValue();
+    /**
+     * Before the first connect there is no CAS to ask about, so this asks whether the broker that
+     * the first request would reach answers a PING. Each host is tried once, in the order that
+     * {@link #reconnect()} first tries them, and the time left is shared among the hosts not yet
+     * tried.
+     */
+    @Override
+    public boolean isValid(int timeout) throws SQLException {
+        if (brokerInfo != null) {
+            return super.isValid(timeout);
+        }
+
+        List<String> hosts = (altHosts == null) ? null : altHostsInFirstTryOrder();
+        int hostCount = (hosts == null) ? 1 : hosts.size();
+        long deadline = timeout > 0 ? System.currentTimeMillis() + timeout : 0;
+        int connectTimeout = connectionProperties.getConnectTimeout() * 1000;
+        for (int i = 0; i < hostCount; i++) {
+            int hostTimeout = connectTimeout;
+            if (deadline != 0) {
+                long left = deadline - System.currentTimeMillis();
+                if (left <= 0) {
+                    return false;
+                }
+                long share = Math.max(1, left / (hostCount - i));
+                hostTimeout = (int) (connectTimeout > 0 ? Math.min(share, connectTimeout) : share);
+            }
+            try {
+                int reply =
+                        (hosts == null)
+                                ? BrokerHandler.pingBroker(casIp, casPort, hostTimeout)
+                                : pingAltHost(hosts.get(i), hostTimeout);
+                return reply == 0;
+            } catch (IOException | UJciException | IllegalArgumentException e) {
+                logException(e);
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The altHosts {@link #reconnect()} tries first, then those it tries only when all have failed.
+     */
+    private List<String> altHostsInFirstTryOrder() {
+        UUnreachableHostList unreachableHosts = UUnreachableHostList.getInstance();
+        List<String> hosts = new ArrayList<>();
+        List<String> unreachable = new ArrayList<>();
+        for (String host : altHosts) {
+            if (unreachableHosts.contains(host)) {
+                unreachable.add(host);
+            } else {
+                hosts.add(host);
+            }
+        }
+        hosts.addAll(unreachable);
+        return hosts;
+    }
+
+    private int pingAltHost(String hostPort, int timeout) throws IOException, UJciException {
+        StringTokenizer st = splitHostPort(hostPort);
+        return BrokerHandler.pingBroker(st.nextToken(), Integer.parseInt(st.nextToken()), timeout);
     }
 
     @Override

@@ -262,10 +262,14 @@ public final class LoadBalanceConnectionCastTest {
      * createBlob()} hand out, which is the write leg's here. So is {@code getStreamSessionCount}:
      * only that upload calls it, on its own connection.
      *
-     * <p>{@code keepSeqReader}, {@code touchSeqReader} and {@code dropSeqReader} do reach this
-     * object: a Blob or Clob read through it is owned by it ({@code claimValueObjectOwnership}).
-     * They touch only the list of kept readers, which this object has as every connection does, and
-     * not {@code u_con}.
+     * <p>{@code keepSeqReader} and {@code takeSeqReader} do reach this object: a Blob or Clob read
+     * through it is owned by it ({@code claimValueObjectOwnership}). They touch only the list of
+     * kept readers, which this object has as every connection does, and not {@code u_con}.
+     *
+     * <p>{@code lobStreamFailure} and {@code canReadLobAgain} reach this object the same way, from
+     * a Blob or Clob read through it. The first touches {@code u_con} only through {@code
+     * createCUBRIDException}, which skips the logging when {@code u_con} is null; the second skips
+     * a null {@code u_con} too and asks {@code getAutoCommit}, which this class overrides.
      */
     @Test
     public void packagePrivateMembersAreTheKnownUnreachableSet() {
@@ -287,14 +291,16 @@ public final class LoadBalanceConnectionCastTest {
         assertEquals(
                 "a new package-private member of CUBRIDConnection cannot be overridden here;"
                         + " confirm nothing hands a LoadBalanceConnection to a caller of it",
-                "[closeConnection(), createCUBRIDException(UError),"
+                "[canReadLobAgain(SQLException), closeConnection(),"
+                        + " createCUBRIDException(UError),"
                         + " createCUBRIDException(int, String, Throwable),"
-                        + " createCUBRIDException(int, Throwable), dropSeqReader(Closeable),"
-                        + " getStreamSessionCount(), isSavepointTopologySupported(),"
-                        + " isSchemaSupported(), keepSeqReader(Closeable), prepare(String, byte),"
+                        + " createCUBRIDException(int, Throwable), getStreamSessionCount(),"
+                        + " isSavepointTopologySupported(),"
+                        + " isSchemaSupported(), keepSeqReader(Closeable),"
+                        + " lobStreamFailure(IOException), prepare(String, byte),"
                         + " removeStatement(Statement), streamAbort(), streamData(byte[]),"
                         + " streamData(byte[], int, int), streamEnd(), streamInit(int, byte[]),"
-                        + " touchSeqReader(Closeable)]",
+                        + " takeSeqReader(Closeable)]",
                 packagePrivate.toString());
     }
 

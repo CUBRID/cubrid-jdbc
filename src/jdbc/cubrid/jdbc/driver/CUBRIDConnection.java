@@ -1067,36 +1067,36 @@ public class CUBRIDConnection implements Connection {
     void keepSeqReader(Closeable in) {
         Closeable evicted = null;
         synchronized (seqReaders) {
-            seqReaders.remove(in);
             seqReaders.add(in);
             if (seqReaders.size() > SEQ_READERS) {
                 evicted = seqReaders.remove(0);
             }
         }
         if (evicted != null) {
-            try {
-                evicted.close();
-            } catch (IOException e) {
-                /* a handle the release could not drop goes with its transaction */
-            }
+            closeLobStreamQuietly(evicted);
         }
     }
 
-    /* whether in is still kept; if so it becomes the most recently used */
-    boolean touchSeqReader(Closeable in) {
+    /* Whether in was still kept. Any thread can close a kept reader, so a Clob or Blob takes its
+     * own out of the kept ones while it reads from it. */
+    boolean takeSeqReader(Closeable in) {
         synchronized (seqReaders) {
-            if (!seqReaders.remove(in)) {
-                return false;
-            }
-            seqReaders.add(in);
-            return true;
+            return seqReaders.remove(in);
         }
     }
 
-    void dropSeqReader(Closeable in) {
-        synchronized (seqReaders) {
-            seqReaders.remove(in);
+    /**
+     * Outside auto-commit an error can mean a rollback. Reading the value again would hide it, and
+     * the application would then commit a transaction that had lost its earlier changes.
+     */
+    boolean canReadLobAgain(SQLException e) throws SQLException {
+        /* After a timeout or abort, keep the caller's error, not getAutoCommit()'s. */
+        if (isPhysicalConnectionClosed()) {
+            return false;
         }
+
+        boolean closedByDriver = e.getErrorCode() == UErrorCode.ER_IS_CLOSED;
+        return closedByDriver || getAutoCommit();
     }
 
     public synchronized byte[] lobNew(int lobType) throws SQLException {
@@ -1359,6 +1359,25 @@ public class CUBRIDConnection implements Connection {
             u_con.logException(e);
         }
         return e;
+    }
+
+    /**
+     * A stream to bind can fail with another driver's SQLException as its cause. That one stays the
+     * cause, or its error code would be read as one of this driver's.
+     */
+    CUBRIDException lobStreamFailure(IOException e) {
+        if (e.getCause() instanceof CUBRIDException) {
+            return (CUBRIDException) e.getCause();
+        }
+        return createCUBRIDException(CUBRIDJDBCErrorCode.ioexception_in_stream, e);
+    }
+
+    static void closeLobStreamQuietly(Closeable stream) {
+        try {
+            stream.close();
+        } catch (IOException | RuntimeException e) {
+            // An exception from here would replace the caller's own result or error.
+        }
     }
 
     /* JDK 1.6 */

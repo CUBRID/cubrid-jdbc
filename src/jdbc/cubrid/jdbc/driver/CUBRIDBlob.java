@@ -141,7 +141,7 @@ public class CUBRIDBlob implements Blob {
             }
         }
 
-        if (seqStream != null && pos == seqPos && conn.touchSeqReader(seqStream)) {
+        if (seqStream != null && pos == seqPos && conn.takeSeqReader(seqStream)) {
             try {
                 return readOn(length);
             } catch (SQLException e) {
@@ -167,8 +167,6 @@ public class CUBRIDBlob implements Blob {
         }
         seqStream = getBinaryStream(pos, remaining);
         seqPos = pos;
-        /* the connection keeps a few such streams and closes the least recently used */
-        conn.keepSeqReader(seqStream);
         return readOn(length);
     }
 
@@ -184,6 +182,9 @@ public class CUBRIDBlob implements Blob {
         lastEnd = seqPos;
         if (b.length < length || seqPos > internalLength) {
             closeSeqStream();
+        } else {
+            /* the connection keeps a few such streams and closes the least recently used */
+            conn.keepSeqReader(seqStream);
         }
         return b;
     }
@@ -213,7 +214,7 @@ public class CUBRIDBlob implements Blob {
 
     private void closeSeqStream() {
         if (seqStream != null) {
-            conn.dropSeqReader(seqStream);
+            conn.takeSeqReader(seqStream);
             CUBRIDConnection.closeLobStreamQuietly(seqStream);
             seqStream = null;
         }

@@ -66,6 +66,9 @@ public final class InternalLobTest {
     private static final int STILL_OPEN = 0;
     private static final int LARGE_VALUE_LENGTH = 100 * 1024;
 
+    /** More than the readers a connection keeps, so none of those it had stays open. */
+    private static final int OTHER_LOBS = 100;
+
     private static final byte[] RELEASE_REQUEST =
             ByteBuffer.allocate(Byte.BYTES + Integer.BYTES + Long.BYTES)
                     .put(UFunctionCode.STREAM_RELEASE.getCode())
@@ -328,28 +331,34 @@ public final class InternalLobTest {
         StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
         CUBRIDConnection conn =
                 new CUBRIDConnection(socket, "jdbc:cubrid:test", "dba") {
-                    // Another thread that keeps its own reader can close this one after the check.
+                    // Threads that read other LOBs can close this reader as soon as it is kept.
                     @Override
-                    boolean touchSeqReader(Closeable in) {
-                        boolean kept = super.touchSeqReader(in);
-                        try {
-                            in.close();
-                        } catch (IOException e) {
-                            throw new AssertionError(e);
+                    void keepSeqReader(Closeable in) {
+                        super.keepSeqReader(in);
+                        for (int i = 0; i < OTHER_LOBS; i++) {
+                            super.keepSeqReader(new ByteArrayInputStream(new byte[0]));
                         }
-                        return kept;
                     }
                 };
         conn.setAutoCommit(false);
 
-        Blob blob = blobReadToItsSixthByte(conn, socket);
-        socket.replyNext(RELEASE_REPLY);
-        socket.thenReply(readOpenReply(new byte[] {6, 7, 8, 9}));
+        Blob blob = storedBlob(conn);
+        socket.replyNext(readOpenReply(new byte[] {0, 1, 2}));
+        assertArrayEquals(new byte[] {0, 1, 2}, blob.getBytes(1, 3));
+        socket.replyNext(readOpenReply(new byte[] {3, 4, 5}, STILL_OPEN));
+        socket.thenReply(RELEASE_REPLY);
+        assertArrayEquals(new byte[] {3, 4, 5}, blob.getBytes(4, 3));
+        socket.replyNext(readOpenReply(new byte[] {6, 7, 8, 9}));
         assertArrayEquals(new byte[] {6, 7, 8}, blob.getBytes(7, 3));
 
-        Clob clob = clobReadToItsSixthCharacter(conn, socket);
-        socket.replyNext(RELEASE_REPLY);
-        socket.thenReply(readOpenReply(ascii("abcdefghijklmnopqrst")));
+        Clob clob = storedClob(conn, 20);
+        socket.replyNext(readOpenReply(ascii("abcdefghij"), STILL_OPEN));
+        socket.thenReply(RELEASE_REPLY);
+        assertEquals("abc", clob.getSubString(1, 3));
+        socket.replyNext(readOpenReply(ascii("abcdefghij"), STILL_OPEN));
+        socket.thenReply(RELEASE_REPLY);
+        assertEquals("def", clob.getSubString(4, 3));
+        socket.replyNext(readOpenReply(ascii("abcdefghijklmnopqrst")));
         assertEquals("ghijklmn", clob.getSubString(7, 8));
     }
 

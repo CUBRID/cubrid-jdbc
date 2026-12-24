@@ -1067,7 +1067,6 @@ public class CUBRIDConnection implements Connection {
     void keepSeqReader(Closeable in) {
         Closeable evicted = null;
         synchronized (seqReaders) {
-            seqReaders.remove(in);
             seqReaders.add(in);
             if (seqReaders.size() > SEQ_READERS) {
                 evicted = seqReaders.remove(0);
@@ -1078,20 +1077,11 @@ public class CUBRIDConnection implements Connection {
         }
     }
 
-    /* whether in is still kept; if so it becomes the most recently used */
-    boolean touchSeqReader(Closeable in) {
+    /* Whether in was still kept. Any thread can close a kept reader, so a Clob or Blob takes its
+     * own out of the kept ones while it reads from it. */
+    boolean takeSeqReader(Closeable in) {
         synchronized (seqReaders) {
-            if (!seqReaders.remove(in)) {
-                return false;
-            }
-            seqReaders.add(in);
-            return true;
-        }
-    }
-
-    void dropSeqReader(Closeable in) {
-        synchronized (seqReaders) {
-            seqReaders.remove(in);
+            return seqReaders.remove(in);
         }
     }
 
@@ -1105,10 +1095,7 @@ public class CUBRIDConnection implements Connection {
             return false;
         }
 
-        int code = e.getErrorCode();
-        boolean closedByDriver =
-                code == UErrorCode.ER_IS_CLOSED
-                        || code == CUBRIDJDBCErrorCode.ioexception_in_stream;
+        boolean closedByDriver = e.getErrorCode() == UErrorCode.ER_IS_CLOSED;
         return closedByDriver || getAutoCommit();
     }
 

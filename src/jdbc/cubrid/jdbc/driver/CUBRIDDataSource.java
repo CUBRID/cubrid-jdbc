@@ -33,7 +33,6 @@ package cubrid.jdbc.driver;
 
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.util.Properties;
 import javax.naming.NamingException;
 import javax.naming.Reference;
 
@@ -69,16 +68,7 @@ public class CUBRIDDataSource extends CUBRIDDataSourceBase
 
         if (dataSourceName == null || dataSourceName.length() == 0) {
             if (getUrl() != null) {
-                CUBRIDDriver driver = new CUBRIDDriver();
-                Properties props = new Properties();
-
-                if (username != null) {
-                    props.setProperty("user", username);
-                }
-                if (passwd != null) {
-                    props.setProperty("password", passwd);
-                }
-                con = driver.connect(getUrl(), props);
+                con = connectByUrl(username, passwd);
             } else {
                 if (username == null) {
                     username = getUser();

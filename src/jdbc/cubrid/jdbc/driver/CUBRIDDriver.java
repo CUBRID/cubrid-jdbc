@@ -107,6 +107,13 @@ public class CUBRIDDriver implements Driver {
     private static final String URL_SCHEME_SEPARATOR = "://";
 
     /**
+     * Key of the login timeout in the Properties that a DataSource passes to connect(). With
+     * connectTimeout as the key, it would override the connectTimeout of the URL. The '.' keeps a
+     * URL from setting it.
+     */
+    static final String DATA_SOURCE_LOGIN_TIMEOUT_KEY = "internal.dataSourceLoginTimeout";
+
+    /**
      * The URI URL scheme prefix: {@code jdbc:cubrid[-variant][:loadbalance]://} at the very start
      * of the URL. Group 2 is the {@code :loadbalance} mode keyword. Anchored to the start so a
      * {@code ://} later in a classic URL (a password or an option value) does not make it a URI
@@ -338,7 +345,8 @@ public class CUBRIDDriver implements Driver {
         // otherwise the reconstructed per-broker resolvedUrl.
         String reportedUrl = (userUrl != null) ? userUrl : resolvedUrl;
 
-        connProperties = new ConnectionProperties();
+        String dataSourceLoginTimeout = info.getProperty(DATA_SOURCE_LOGIN_TIMEOUT_KEY, "0");
+        connProperties = new ConnectionProperties(Integer.parseInt(dataSourceLoginTimeout));
         connProperties.setProperties(prop);
         connProperties.setProperties(info);
 

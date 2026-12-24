@@ -54,6 +54,7 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Blob;
 import java.sql.Clob;
 import java.sql.SQLException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.sql.rowset.serial.SerialBlob;
 import javax.sql.rowset.serial.SerialClob;
@@ -362,6 +363,52 @@ public final class InternalLobTest {
         assertEquals("ghijklmn", clob.getSubString(7, 8));
     }
 
+    @Test(timeout = 10000)
+    public void aBlobReaderInUseIsNotClosedForOtherLobs() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        CUBRIDConnection conn = connection(socket);
+        conn.setAutoCommit(false);
+        Blob blob = blobReadToItsSixthByte(conn, socket);
+        FutureTask<byte[]> window = new FutureTask<>(() -> blob.getBytes(7, 3));
+        Thread reader = new Thread(window, "blob-reader");
+        reader.setDaemon(true);
+
+        synchronized (socket) {
+            reader.start();
+            while (reader.getState() != Thread.State.BLOCKED) {
+                Thread.sleep(10);
+            }
+            socket.replyNext(readReply(new byte[] {6, 7, 8, 9}));
+            for (int i = 0; i < OTHER_LOBS; i++) {
+                conn.keepSeqReader(new ByteArrayInputStream(new byte[0]));
+            }
+        }
+        assertArrayEquals(new byte[] {6, 7, 8}, window.get());
+    }
+
+    @Test(timeout = 10000)
+    public void aClobReaderInUseIsNotClosedForOtherLobs() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        CUBRIDConnection conn = connection(socket);
+        conn.setAutoCommit(false);
+        Clob clob = clobReadToItsSixthCharacter(conn, socket);
+        FutureTask<String> window = new FutureTask<>(() -> clob.getSubString(7, 8));
+        Thread reader = new Thread(window, "clob-reader");
+        reader.setDaemon(true);
+
+        synchronized (socket) {
+            reader.start();
+            while (reader.getState() != Thread.State.BLOCKED) {
+                Thread.sleep(10);
+            }
+            socket.replyNext(readReply(ascii("klmnopqrst")));
+            for (int i = 0; i < OTHER_LOBS; i++) {
+                conn.keepSeqReader(new ByteArrayInputStream(new byte[0]));
+            }
+        }
+        assertEquals("ghijklmn", window.get());
+    }
+
     @Test
     public void aServerLostWhileReadingOnInAutoCommitIsNoError() throws Exception {
         StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
@@ -536,6 +583,14 @@ public final class InternalLobTest {
                 .putLong(HANDLE)
                 .putInt(piece.length)
                 .putInt(flags)
+                .put(piece)
+                .array();
+    }
+
+    private static byte[] readReply(byte[] piece) {
+        return ByteBuffer.allocate(Integer.BYTES * 2 + piece.length)
+                .putInt(piece.length)
+                .putInt(UStream.FLAG_EOF | UStream.FLAG_RELEASED)
                 .put(piece)
                 .array();
     }

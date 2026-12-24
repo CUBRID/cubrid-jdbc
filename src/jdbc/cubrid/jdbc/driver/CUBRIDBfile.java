@@ -83,14 +83,18 @@ public class CUBRIDBfile implements Blob {
     }
 
     // get blob from existing result set
-    public CUBRIDBfile(CUBRIDConnection conn, byte[] packedLobHandle, boolean isLobLocator)
+    public CUBRIDBfile(
+            CUBRIDConnection conn,
+            byte[] packedLobHandle,
+            boolean isLobLocator,
+            boolean fromV13Broker)
             throws SQLException {
         if (conn == null || packedLobHandle == null) {
             throw new CUBRIDException(CUBRIDJDBCErrorCode.invalid_value);
         }
 
         this.conn = conn;
-        fromV13Broker = conn.u_con.brokerSpeaksV13();
+        this.fromV13Broker = fromV13Broker;
         isWritable = false;
         this.isLobLocator = isLobLocator;
         lobHandle = new CUBRIDLobHandle(UUType.U_TYPE_BFILE, packedLobHandle, isLobLocator);

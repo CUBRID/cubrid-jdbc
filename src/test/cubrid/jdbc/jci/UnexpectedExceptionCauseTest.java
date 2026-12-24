@@ -113,7 +113,8 @@ public final class UnexpectedExceptionCauseTest {
         socket.failNextReply(unexpected);
 
         try {
-            insert.setBlob(1, new ByteArrayInputStream(new byte[1]));
+            /* over VALUE_MAX: a smaller value is bound by its content, with no stream to fail */
+            insert.setBlob(1, new ByteArrayInputStream(new byte[UInternalLobValue.VALUE_MAX + 1]));
             fail("reading the reply failed");
         } catch (SQLException expected) {
             assertEquals(UErrorCode.ER_UNKNOWN, expected.getErrorCode());
@@ -192,7 +193,7 @@ public final class UnexpectedExceptionCauseTest {
         UInputBuffer reply = new UInputBuffer(socket.input, socket);
 
         try {
-            reply.readInternalBlob(value.length, conn);
+            reply.readInternalBlob(value.length, conn, 0);
             fail("a value cannot have a negative length");
         } catch (UJciException expected) {
             assertEquals(UErrorCode.ER_UNKNOWN, expected.getJciError());
@@ -211,7 +212,7 @@ public final class UnexpectedExceptionCauseTest {
         UInputBuffer reply = new UInputBuffer(socket.input, socket);
 
         try {
-            reply.readInternalClob(value.length, conn);
+            reply.readInternalClob(value.length, conn, 0);
             fail("a value cannot have a negative length");
         } catch (UJciException expected) {
             assertEquals(UErrorCode.ER_UNKNOWN, expected.getJciError());

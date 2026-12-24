@@ -105,8 +105,10 @@ public enum UFunctionCode {
     STREAM_RELEASE(51),
     /* internal LOB: drops uploads no execute sent */
     STREAM_UPLOAD_RELEASE(52),
+    /* internal LOB: small values named by their locators, with no stream */
+    INTERNAL_LOB_READ(54),
 
-    LAST_FUNCTION_CODE(STREAM_UPLOAD_RELEASE);
+    LAST_FUNCTION_CODE(INTERNAL_LOB_READ);
 
     private byte code;
 

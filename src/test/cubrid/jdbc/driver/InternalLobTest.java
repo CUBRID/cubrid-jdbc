@@ -511,11 +511,11 @@ public final class InternalLobTest {
     }
 
     private static Blob storedBlob(CUBRIDConnection conn) throws SQLException {
-        return new CUBRIDBlob(conn, 10, LOCATOR);
+        return new CUBRIDBlob(conn, 10, LOCATOR, null);
     }
 
     private static Clob storedClob(CUBRIDConnection conn, int length) throws SQLException {
-        return new CUBRIDClob(conn, length, LOCATOR, "UTF-8");
+        return new CUBRIDClob(conn, length, LOCATOR, "UTF-8", null);
     }
 
     private static byte[] readOpenReply(byte[] piece) {

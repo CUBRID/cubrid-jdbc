@@ -31,6 +31,7 @@
 
 package cubrid.jdbc.driver;
 
+import cubrid.jdbc.jci.UInternalLobValue;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -61,6 +62,7 @@ public class CUBRIDClob implements Clob {
     private byte[] internalLocator = null;
     private byte[] internalContent = null;
     private long internalLength = 0;
+    private UInternalLobValue small = null; // a stored value read whole
     private CUBRIDInternalLobUpload upload = null;
     private Writer uploadWriter = null;
     private long charsWritten = 0;
@@ -85,7 +87,12 @@ public class CUBRIDClob implements Clob {
     }
 
     /* read from a result set: the column carried a locator, not the content */
-    public CUBRIDClob(CUBRIDConnection conn, long byteLength, byte[] locator, String charsetName)
+    public CUBRIDClob(
+            CUBRIDConnection conn,
+            long byteLength,
+            byte[] locator,
+            String charsetName,
+            UInternalLobValue small)
             throws SQLException {
         if (conn == null || locator == null || byteLength < 0) {
             throw new CUBRIDException(CUBRIDJDBCErrorCode.invalid_value);
@@ -94,6 +101,7 @@ public class CUBRIDClob implements Clob {
         this.conn = conn;
         this.internalLocator = locator;
         this.internalLength = byteLength;
+        this.small = small;
         this.charsetName = charsetName;
     }
 
@@ -188,8 +196,9 @@ public class CUBRIDClob implements Clob {
     /* Reads the value to its end, into sb when given, and keeps its character count. */
     private void readAll(StringBuilder sb) throws SQLException {
         checkReadable();
-        if (internalContent != null) {
-            String whole = new String(internalContent, Charset.forName(charsetName));
+        byte[] content = wholeContent();
+        if (content != null) {
+            String whole = new String(content, Charset.forName(charsetName));
             if (sb != null) {
                 sb.append(whole);
             }
@@ -230,7 +239,7 @@ public class CUBRIDClob implements Clob {
             return "";
         }
 
-        if (internalContent != null || isSingleByteCharset()) {
+        if (wholeContent() != null || isSingleByteCharset()) {
             Reader in = getCharacterStream(pos, length);
             try {
                 return readChars(in, length);
@@ -356,8 +365,9 @@ public class CUBRIDClob implements Clob {
             throw conn.createCUBRIDException(CUBRIDJDBCErrorCode.invalid_value, null);
         }
 
-        if (internalContent != null) {
-            String whole = new String(internalContent, Charset.forName(charsetName));
+        byte[] content = wholeContent();
+        if (content != null) {
+            String whole = new String(content, Charset.forName(charsetName));
             int from = (int) Math.min(pos - 1, whole.length());
             String tail = whole.substring(from);
             if (length < tail.length()) {
@@ -406,8 +416,9 @@ public class CUBRIDClob implements Clob {
     /* the stored bytes as they are, in the database charset */
     public InputStream getAsciiStream() throws SQLException {
         checkReadable();
-        if (internalContent != null) {
-            return new java.io.ByteArrayInputStream(internalContent);
+        byte[] content = wholeContent();
+        if (content != null) {
+            return new java.io.ByteArrayInputStream(content);
         }
         return new CUBRIDInternalLobInputStream(
                 conn.getUConnection(), internalLocator, internalLength, 0);
@@ -511,6 +522,15 @@ public class CUBRIDClob implements Clob {
         uploadWriter = null;
         internalLocator = null;
         internalContent = null;
+        small = null;
+    }
+
+    /* the content when it is here or a small stored value's, else null: the value is streamed */
+    private byte[] wholeContent() throws SQLException {
+        if (internalContent == null && small != null) {
+            return small.read(conn.getUConnection());
+        }
+        return internalContent;
     }
 
     private void checkFreed() throws SQLException {

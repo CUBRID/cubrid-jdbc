@@ -31,6 +31,9 @@
 
 package cubrid.jdbc.driver;
 
+import cubrid.jdbc.jci.UClientSideConnection;
+import cubrid.jdbc.jci.UConnection;
+import cubrid.jdbc.jci.UJCIManager;
 import java.io.PrintWriter;
 import java.net.InetAddress;
 import java.sql.SQLException;
@@ -223,6 +226,25 @@ public class CUBRIDDataSourceBase {
             }
         }
         return (dataSourceID + ":" + username);
+    }
+
+    UConnection connectToServer(String username, String passwd) throws SQLException {
+        // UJCIManager.connect() does not connect. Without tryConnect() the first request would.
+        UClientSideConnection u_con =
+                (UClientSideConnection)
+                        UJCIManager.connect(
+                                getServerName(),
+                                getPortNumber(),
+                                getDatabaseName(),
+                                username,
+                                passwd,
+                                getDataSourceID(username));
+        try {
+            u_con.tryConnect();
+        } catch (IllegalArgumentException e) {
+            throw new CUBRIDException(CUBRIDJDBCErrorCode.invalid_url, e.getMessage(), e);
+        }
+        return u_con;
     }
 
     protected Reference getProperties(Reference ref) {

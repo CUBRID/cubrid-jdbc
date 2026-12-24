@@ -30,6 +30,8 @@
 
 package cubrid.jdbc.jci;
 
+import cubrid.jdbc.driver.CUBRIDBfile;
+import cubrid.jdbc.driver.CUBRIDCfile;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
@@ -310,6 +312,16 @@ public final class StreamSocket extends UConnection {
 
     public int rollbacks() {
         return rollbacks;
+    }
+
+    public CUBRIDBfile readBfile(final byte[] packedLobHandle) throws IOException, UJciException {
+        replyNext(packedLobHandle);
+        return new UInputBuffer(input, this).readBfile(packedLobHandle.length, cubridcon);
+    }
+
+    public CUBRIDCfile readCfile(final byte[] packedLobHandle) throws IOException, UJciException {
+        replyNext(packedLobHandle);
+        return new UInputBuffer(input, this).readCfile(packedLobHandle.length, cubridcon);
     }
 
     @Override

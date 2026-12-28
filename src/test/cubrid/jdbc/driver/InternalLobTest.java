@@ -434,27 +434,80 @@ public final class InternalLobTest {
     }
 
     @Test
-    public void aPooledCloseEndsTheTransactionOfAHalfReadValueInAutoCommit() throws Exception {
+    public void aFreedBlobEndsAStreamReadToItsLengthLimit() throws Exception {
         StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
-        CUBRIDConnection conn = connection(socket);
-        blobReadToItsSixthByte(conn, socket);
+        Blob blob = storedBlob(connection(socket));
+        InputStream in = blob.getBinaryStream(1, 3);
+        socket.replyNext(readOpenReply(new byte[] {0, 1, 2}, STILL_OPEN));
+        assertEquals(3, in.read(new byte[3]));
+        blob.getBinaryStream();
+        socket.replyNext(RELEASE_REPLY);
 
-        conn.closeConnection();
+        blob.free();
 
-        assertEquals(1, socket.commits());
+        assertTrue(hasSent(socket, RELEASE_REQUEST));
     }
 
     @Test
-    public void aPooledCloseEndsNoTransactionOutsideAutoCommit() throws Exception {
+    public void aPooledCloseReleasesAHalfReadValue() throws Exception {
         StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
         CUBRIDConnection conn = connection(socket);
-        conn.setAutoCommit(false);
-        int before = socket.commits();
+        blobReadToItsSixthByte(conn, socket);
+        socket.replyNext(RELEASE_REPLY);
 
         conn.closeConnection();
 
-        assertEquals(before, socket.commits());
+        assertTrue(hasSent(socket, RELEASE_REQUEST));
+    }
+
+    @Test
+    public void aPooledCloseEndsNoTransactionAnEarlierBorrowerLeft() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        CUBRIDConnection first = connection(socket);
+        UConnection uconn = first.getUConnection();
+        first.setAutoCommit(false);
+        blobReadToItsSixthByte(first, socket);
+        socket.replyNext(RELEASE_REPLY);
+        first.closeConnection();
+        CUBRIDConnection second = new CUBRIDConnection(uconn, null, null);
+        int commits = socket.commits();
+        int sent = socket.sent().length;
+
+        second.closeConnection();
+
+        assertEquals("no request", sent, socket.sent().length);
+        assertEquals(commits, socket.commits());
         assertEquals(0, socket.rollbacks());
+    }
+
+    @Test
+    public void setValuesOnAConnectionClosedMeanwhileIsASqlException() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        CUBRIDConnection conn = connection(socket);
+        CUBRIDOID oid = oid(conn);
+        Blob closing =
+                new SerialBlob(ascii("a")) {
+                    @Override
+                    public InputStream getBinaryStream() {
+                        return new ByteArrayInputStream(ascii("a")) {
+                            @Override
+                            public void close() throws IOException {
+                                try {
+                                    conn.close();
+                                } catch (SQLException e) {
+                                    throw new IOException(e);
+                                }
+                            }
+                        };
+                    }
+                };
+
+        assertThrows(
+                SQLException.class,
+                () ->
+                        oid.setValues(
+                                new String[] {"b", "b2"},
+                                new Object[] {closing, new SerialBlob(ascii("b"))}));
     }
 
     @Test

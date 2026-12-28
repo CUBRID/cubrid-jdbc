@@ -740,7 +740,9 @@ public class CUBRIDConnection implements Connection {
         if (is_closed) return;
 
         clear();
-        endAbandonedDownloads();
+        if (u_con != null) {
+            u_con.getStream().releaseOpenReads();
+        }
         is_closed = true;
     }
 
@@ -775,23 +777,6 @@ public class CUBRIDConnection implements Connection {
         synchronized (u_con) {
             if (u_con.isStreamOpen()) {
                 u_con.getStream().abort();
-            }
-        }
-    }
-
-    /*
-     * With its statements closed, a connection in auto-commit is in a transaction only for a LOB
-     * read the application left half way: its download, and the table lock with it, would last into
-     * the work of whoever gets this UConnection next.
-     */
-    private void endAbandonedDownloads() {
-        if (u_con == null || !auto_commit) {
-            return;
-        }
-        synchronized (u_con) {
-            if (u_con.isActive()) {
-                u_con.turnOnAutoCommitBySelf();
-                u_con.endTransaction(true);
             }
         }
     }
@@ -1130,7 +1115,7 @@ public class CUBRIDConnection implements Connection {
         boolean stored = false;
         try {
             for (int i = 0; i < sent.length; i++) {
-                if (isInternalLob(sent[i])) {
+                if (isInternalLob(uconn, sent[i])) {
                     CUBRIDInternalLobUpload upload = CUBRIDInternalLobUpload.of(this, sent[i]);
                     long token = upload.finish();
                     byte[] content = upload.content();
@@ -1158,11 +1143,11 @@ public class CUBRIDConnection implements Connection {
     }
 
     /* A pre-V13 broker has only the external LOB. */
-    private boolean isInternalLob(Object value) {
+    private static boolean isInternalLob(UConnection uconn, Object value) {
         return (value instanceof Blob || value instanceof Clob)
                 && !(value instanceof CUBRIDBfile)
                 && !(value instanceof CUBRIDCfile)
-                && u_con.brokerSpeaksV13();
+                && uconn.brokerSpeaksV13();
     }
 
     public synchronized byte[] lobNew(int lobType) throws SQLException {

@@ -121,8 +121,9 @@ public class CUBRIDInternalLobInputStream extends InputStream {
         }
     }
 
+    /* Read to its end, and with no handle left to release: a length limit ends it before the value. */
     private boolean isSpent() {
-        return closed || (chunkPos >= chunkLen && (eof || delivered >= endLimit));
+        return closed || (handle == 0 && chunkPos >= chunkLen && (eof || delivered >= endLimit));
     }
 
     private void checkOpen() throws IOException {

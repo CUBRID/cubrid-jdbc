@@ -66,6 +66,8 @@ public final class InternalLobTest {
     private static final long HANDLE = 77;
     private static final int STILL_OPEN = 0;
     private static final int LARGE_VALUE_LENGTH = 100 * 1024;
+    /** What a Clob's reader takes from the server at once. */
+    private static final int READER_BUFFER_LENGTH = 128 * 1024;
 
     /** More than the readers a connection keeps, so none of those it had stays open. */
     private static final int OTHER_LOBS = 100;
@@ -363,6 +365,87 @@ public final class InternalLobTest {
         assertEquals("ghijklmn", clob.getSubString(7, 8));
     }
 
+    @Test
+    public void aFreedBlobEndsItsOpenStream() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        Blob blob = storedBlob(connection(socket));
+        InputStream in = blob.getBinaryStream();
+        socket.replyNext(readOpenReply(new byte[] {0, 1, 2}, STILL_OPEN));
+        in.read();
+        socket.replyNext(RELEASE_REPLY);
+
+        blob.free();
+
+        assertTrue(hasSent(socket, RELEASE_REQUEST));
+        assertThrows(IOException.class, in::read);
+    }
+
+    @Test
+    public void aFreedClobEndsItsOpenReader() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        Clob clob = storedClob(connection(socket), 2 * READER_BUFFER_LENGTH);
+        Reader in = clob.getCharacterStream();
+        socket.replyNext(readOpenReply(new byte[READER_BUFFER_LENGTH], STILL_OPEN));
+        in.read();
+        socket.replyNext(RELEASE_REPLY);
+
+        clob.free();
+
+        assertTrue(hasSent(socket, RELEASE_REQUEST));
+        assertThrows(IOException.class, () -> readAll(in));
+    }
+
+    @Test
+    public void aFreedClobEndsItsOpenAsciiStream() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        Clob clob = storedClob(connection(socket), LARGE_VALUE_LENGTH);
+        InputStream in = clob.getAsciiStream();
+        socket.replyNext(readOpenReply(ascii("abc"), STILL_OPEN));
+        in.read();
+        socket.replyNext(RELEASE_REPLY);
+
+        clob.free();
+
+        assertTrue(hasSent(socket, RELEASE_REQUEST));
+        assertThrows(IOException.class, in::read);
+    }
+
+    @Test
+    public void aStreamOfAFreedBlobOpensNoDownload() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        Blob blob = storedBlob(connection(socket));
+        InputStream in = blob.getBinaryStream();
+
+        blob.free();
+
+        assertThrows(IOException.class, in::read);
+        assertEquals("no request", 0, socket.sent().length);
+    }
+
+    @Test
+    public void aPooledCloseEndsTheTransactionOfAHalfReadValueInAutoCommit() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        CUBRIDConnection conn = connection(socket);
+        blobReadToItsSixthByte(conn, socket);
+
+        conn.closeConnection();
+
+        assertEquals(1, socket.commits());
+    }
+
+    @Test
+    public void aPooledCloseEndsNoTransactionOutsideAutoCommit() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        CUBRIDConnection conn = connection(socket);
+        conn.setAutoCommit(false);
+        int before = socket.commits();
+
+        conn.closeConnection();
+
+        assertEquals(before, socket.commits());
+        assertEquals(0, socket.rollbacks());
+    }
+
     @Test(timeout = 10000)
     public void aBlobReaderInUseIsNotClosedForOtherLobs() throws Exception {
         StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
@@ -605,6 +688,13 @@ public final class InternalLobTest {
     private static boolean hasSent(StreamSocket socket, byte[] bytes) {
         String sent = new String(socket.sent(), StandardCharsets.ISO_8859_1);
         return sent.contains(new String(bytes, StandardCharsets.ISO_8859_1));
+    }
+
+    private static void readAll(Reader in) throws IOException {
+        char[] buf = new char[READER_BUFFER_LENGTH];
+        while (in.read(buf) > 0) {
+            // only the end of the read matters
+        }
     }
 
     private static byte[] readAll(InputStream in) throws IOException {

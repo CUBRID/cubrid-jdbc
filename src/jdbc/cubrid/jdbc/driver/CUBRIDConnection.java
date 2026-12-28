@@ -38,6 +38,7 @@ import cubrid.jdbc.jci.UErrorCode;
 import cubrid.jdbc.jci.UPreparedStatementCache;
 import cubrid.jdbc.jci.USchType;
 import cubrid.jdbc.jci.UStatement;
+import cubrid.sql.CUBRIDOID;
 import java.io.Closeable;
 import java.io.IOException;
 import java.sql.Array;
@@ -61,6 +62,7 @@ import java.sql.Struct;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -1115,6 +1117,52 @@ public class CUBRIDConnection implements Connection {
 
         boolean closedByDriver = e.getErrorCode() == UErrorCode.ER_IS_CLOSED;
         return closedByDriver || getAutoCommit();
+    }
+
+    /*
+     * CUBRIDOID.setValues (): a BLOB/CLOB among the values goes as setBlob () and setClob () send
+     * one. The CAS releases the uploads of a row it has stored, this one those of any other.
+     */
+    public UError putByOID(CUBRIDOID oid, String[] attrNames, Object[] values) throws SQLException {
+        UConnection uconn = getUConnection();
+        Object[] sent = values.clone();
+        List<Long> uploads = new ArrayList<Long>();
+        boolean stored = false;
+        try {
+            for (int i = 0; i < sent.length; i++) {
+                if (isInternalLob(sent[i])) {
+                    CUBRIDInternalLobUpload upload = CUBRIDInternalLobUpload.of(this, sent[i]);
+                    long token = upload.finish();
+                    byte[] content = upload.content();
+                    if (content != null) {
+                        sent[i] = UStatement.internalLobContent(upload.isBlob(), content);
+                    } else {
+                        uploads.add(token);
+                        sent[i] =
+                                UStatement.internalLobUpload(
+                                        upload.isBlob(), token, upload.length());
+                    }
+                }
+            }
+            synchronized (uconn) {
+                uconn.putByOID(oid, attrNames, sent);
+                UError result = uconn.getRecentError();
+                stored = result.getErrorCode() == UErrorCode.ER_NO_ERROR;
+                return result;
+            }
+        } finally {
+            if (!stored && !uploads.isEmpty()) {
+                uconn.getStream().uploadRelease(uploads);
+            }
+        }
+    }
+
+    /* A pre-V13 broker has only the external LOB. */
+    private boolean isInternalLob(Object value) {
+        return (value instanceof Blob || value instanceof Clob)
+                && !(value instanceof CUBRIDBfile)
+                && !(value instanceof CUBRIDCfile)
+                && u_con.brokerSpeaksV13();
     }
 
     public synchronized byte[] lobNew(int lobType) throws SQLException {

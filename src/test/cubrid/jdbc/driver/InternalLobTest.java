@@ -32,6 +32,7 @@ package cubrid.jdbc.driver;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -41,6 +42,8 @@ import cubrid.jdbc.jci.UConnection;
 import cubrid.jdbc.jci.UErrorCode;
 import cubrid.jdbc.jci.UFunctionCode;
 import cubrid.jdbc.jci.UStream;
+import cubrid.sql.CUBRIDOID;
+import cubrid.sql.CUBRIDOIDImpl;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.CharArrayReader;
@@ -79,6 +82,14 @@ public final class InternalLobTest {
                     .putLong(HANDLE)
                     .array();
     private static final byte[] RELEASE_REPLY = {};
+    private static final byte[] UPLOAD_RELEASE_REQUEST =
+            ByteBuffer.allocate(Byte.BYTES + Integer.BYTES + Long.BYTES)
+                    .put(UFunctionCode.STREAM_UPLOAD_RELEASE.getCode())
+                    .putInt(Long.BYTES)
+                    .putLong(HANDLE)
+                    .array();
+
+    private static final byte U_TYPE_BLOB = 23;
 
     private static final byte[] UPLOAD_INIT_REPLY = {};
     private static final byte[] UPLOAD_DATA_REPLY = {};
@@ -446,6 +457,46 @@ public final class InternalLobTest {
         assertEquals(0, socket.rollbacks());
     }
 
+    @Test
+    public void setValuesSendsASmallBlobWithItsContent() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        socket.replyNext(new byte[0]);
+
+        oid(connection(socket))
+                .setValues(new String[] {"b"}, new Object[] {new SerialBlob(ascii("content"))});
+
+        assertTrue(hasSent(socket, new byte[] {U_TYPE_BLOB, 0, 0, 0, 8, 'c', 'o', 'n', 't'}));
+    }
+
+    @Test
+    public void setValuesUploadsALargeClobAndLeavesItsReleaseToTheCas() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        replyUpload(socket);
+        socket.thenReply(new byte[0]);
+
+        oid(connection(socket)).setValues(new String[] {"c"}, new Object[] {largeClob()});
+
+        assertTrue(hasSent(socket, ascii("@internal_lob_upload:C:" + HANDLE + ":")));
+        assertFalse(hasSent(socket, UPLOAD_RELEASE_REQUEST));
+    }
+
+    @Test
+    public void aRefusedSetValuesReleasesItsUploads() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        replyUpload(socket);
+        socket.thenRefuse(SOME_SERVER_ERROR, "no such attribute");
+        socket.thenReply(RELEASE_REPLY);
+        CUBRIDOID oid = oid(connection(socket));
+
+        SQLException e =
+                assertThrows(
+                        SQLException.class,
+                        () -> oid.setValues(new String[] {"c"}, new Object[] {largeClob()}));
+
+        assertEquals(SOME_SERVER_ERROR, e.getErrorCode());
+        assertTrue(hasSent(socket, UPLOAD_RELEASE_REQUEST));
+    }
+
     @Test(timeout = 10000)
     public void aBlobReaderInUseIsNotClosedForOtherLobs() throws Exception {
         StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
@@ -639,6 +690,20 @@ public final class InternalLobTest {
         socket.replyNext(readOpenReply(ascii("abcdefghij"), STILL_OPEN));
         clob.getSubString(4, 3);
         return clob;
+    }
+
+    private static CUBRIDOID oid(CUBRIDConnection conn) {
+        return new CUBRIDOIDImpl(conn, new byte[8]);
+    }
+
+    private static Clob largeClob() throws SQLException {
+        return new SerialClob(new char[LARGE_VALUE_LENGTH]);
+    }
+
+    private static void replyUpload(StreamSocket socket) {
+        socket.replyNext(UPLOAD_INIT_REPLY);
+        socket.thenReply(UPLOAD_DATA_REPLY);
+        socket.thenReply(ByteBuffer.allocate(Long.BYTES).putLong(HANDLE).array());
     }
 
     private static byte[] ascii(String text) {

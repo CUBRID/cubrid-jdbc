@@ -102,13 +102,10 @@ public class CUBRIDOIDImpl implements CUBRIDOID {
         }
 
         UConnection u_con = cur_con.getUConnection();
-        synchronized (u_con) {
-            try {
-                u_con.putByOID(this, attrNames, values);
-            } catch (IllegalArgumentException e) {
-                throw new CUBRIDException(u_con.createConnectError(e));
-            }
-            error = u_con.getRecentError();
+        try {
+            error = cur_con.putByOID(this, attrNames, values);
+        } catch (IllegalArgumentException e) {
+            throw new CUBRIDException(u_con.createConnectError(e));
         }
 
         checkError();

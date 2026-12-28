@@ -37,6 +37,7 @@ import cubrid.jdbc.driver.CUBRIDOutResultSet;
 import cubrid.jdbc.driver.CUBRIDShardMetaData;
 import cubrid.jdbc.driver.CUBRIDStatement;
 import cubrid.jdbc.jci.UConnection;
+import cubrid.jdbc.jci.UError;
 import cubrid.jdbc.jci.UPreparedStatementCache;
 import cubrid.jdbc.lb.config.Endpoint;
 import cubrid.jdbc.lb.config.EndpointTopology;
@@ -76,6 +77,7 @@ import cubrid.jdbc.lb.state.SharedSelectorState;
 import cubrid.jdbc.lb.state.SharedSelectorStateRegistry;
 import cubrid.jdbc.lb.statement.LBPreparedStatement;
 import cubrid.jdbc.lb.statement.LBStatement;
+import cubrid.sql.CUBRIDOID;
 import java.io.UnsupportedEncodingException;
 import java.lang.ref.WeakReference;
 import java.sql.Array;
@@ -2482,6 +2484,21 @@ public class LoadBalanceConnection extends CUBRIDConnection {
     public UConnection getUConnection() throws SQLException {
         checkClosed();
         return extConn(getPhysicalConnForCmd(SessionLeg.RW), "getUConnection").getUConnection();
+    }
+
+    @Override
+    public UError putByOID(final CUBRIDOID oid, final String[] attrNames, final Object[] values)
+            throws SQLException {
+        checkClosed();
+
+        return runRwCommand(
+                "putByOID",
+                new SqlExecution<UError>() {
+                    public UError run() throws SQLException {
+                        return extConn(getPhysicalConnForCmd(SessionLeg.RW), "putByOID")
+                                .putByOID(oid, attrNames, values);
+                    }
+                });
     }
 
     @Override

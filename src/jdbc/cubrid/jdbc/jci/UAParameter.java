@@ -66,8 +66,11 @@ class UAParameter extends UParameter {
 
     synchronized void writeParameter(UOutputBuffer outBuffer) throws UJciException {
         try {
-            if (attributeName != null) outBuffer.addStringWithNull(attributeName);
-            else outBuffer.addNull();
+            if (attributeName != null) {
+                outBuffer.addStringWithNull(attributeName);
+            } else {
+                outBuffer.addOmitted();
+            }
             outBuffer.addType(types[0]);
             outBuffer.writeParameter(types[0], values[0], false);
         } catch (IOException e) {

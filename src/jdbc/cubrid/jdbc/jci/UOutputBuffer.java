@@ -136,7 +136,16 @@ class UOutputBuffer {
         return len + 4;
     }
 
+    /*
+     * The NULL of a BIT or BIT VARYING sent with size 0 would be stored as an empty bit string,
+     * and an older broker breaks the connection on -1.
+     */
     int addNull() throws IOException {
+        dataBuffer.writeInt(u_con.brokerSpeaksV13() ? -1 : 0);
+        return 4;
+    }
+
+    int addOmitted() throws IOException {
         dataBuffer.writeInt(0);
         return 4;
     }

@@ -104,6 +104,7 @@ public class UStatement implements AutoCloseable {
     private boolean isSensitive;
 
     private int serverHandler;
+    private int repliesOutOfTransactionAtPrepare;
     private int parameterNumber;
     private int columnNumber;
     private UBindParameter bindParameter;
@@ -184,6 +185,7 @@ public class UStatement implements AutoCloseable {
         relatedConnection = relatedC;
 
         serverHandler = inBuffer.getResCode();
+        repliesOutOfTransactionAtPrepare = relatedConnection.getRepliesOutOfTransaction();
         result_cache_lifetime = inBuffer.readInt();
         if (result_cache_lifetime >= 0 && UJCIManager.result_cache_enable) result_cacheable = true;
         commandTypeIs = inBuffer.readByte();
@@ -2197,6 +2199,44 @@ public class UStatement implements AutoCloseable {
         }
     }
 
+    /*
+     * The CAS freed this statement's handle with its transaction. Ask through another statement of
+     * the same SQL, not reset(): that would drop the OUT values already fetched.
+     */
+    private String[] getParameterNamesOfNewHandle() {
+        synchronized (relatedConnection) {
+            boolean beginsTransaction = !relatedConnection.isActive();
+            UStatement stmt = relatedConnection.prepare(sql_stmt, prepare_flag);
+            if (stmt == null) {
+                errorHandler.copyValue(relatedConnection.getRecentError());
+                return null;
+            }
+
+            String[] names = stmt.getParameterNames();
+            errorHandler.copyValue(stmt.getRecentError());
+            if (beginsTransaction && relatedConnection.getAutoCommit()) {
+                stmt.closeAndCommit();
+            } else {
+                stmt.close();
+            }
+            return names;
+        }
+    }
+
+    /* The CAS commits when a CLOSE_USTATEMENT says auto-commit. Not endTransaction(): it may move
+     * the connection back to its first host, and that closes every open statement. */
+    private void closeAndCommit() {
+        close(false);
+        try {
+            outBuffer.newRequest(UFunctionCode.CLOSE_USTATEMENT);
+            outBuffer.addInt(serverHandler);
+            outBuffer.addByte((byte) 1);
+            relatedConnection.send_recv_msg();
+        } catch (UJciException | IOException e) {
+            relatedConnection.logException(e);
+        }
+    }
+
     public synchronized String[] getParameterNames() {
         errorHandler = new UError(relatedConnection);
         if (isClosed) {
@@ -2211,6 +2251,12 @@ public class UStatement implements AutoCloseable {
                 errorHandler.setErrorCode(UErrorCode.ER_IS_CLOSED);
                 return null;
             }
+        }
+
+        if (!relatedConnection.brokerInfoStatementPooling()
+                && repliesOutOfTransactionAtPrepare
+                        != relatedConnection.getRepliesOutOfTransaction()) {
+            return getParameterNamesOfNewHandle();
         }
 
         boolean isFirstRequestInTran = !relatedConnection.isActive();

@@ -261,6 +261,7 @@ public abstract class UConnection {
 
     protected byte[] brokerInfo = null;
     protected byte[] casInfo = null;
+    private int repliesOutOfTransaction = 0;
     protected int protocolVersion = 0;
 
     public String casIp = "";
@@ -1719,6 +1720,15 @@ public abstract class UConnection {
 
     public void setCASInfo(byte[] casinfo) {
         this.casInfo = casinfo;
+        if (casinfo[CAS_INFO_STATUS] == CAS_INFO_STATUS_INACTIVE) {
+            repliesOutOfTransaction++;
+        }
+    }
+
+    /* A CAS with STATEMENT_POOLING=OFF frees its handles when the transaction ends, so a handle
+     * prepared before this count last changed is gone, and its number may be another statement's. */
+    int getRepliesOutOfTransaction() {
+        return repliesOutOfTransaction;
     }
 
     public byte getDbmsType() {

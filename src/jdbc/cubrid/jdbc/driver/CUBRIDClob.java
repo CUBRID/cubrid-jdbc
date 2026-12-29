@@ -135,10 +135,7 @@ public class CUBRIDClob implements Clob {
                 uploadWriter.close();
             } catch (IOException e) {
                 upload.abort();
-                if (e.getCause() instanceof SQLException) {
-                    throw (SQLException) e.getCause();
-                }
-                throw conn.createCUBRIDException(CUBRIDJDBCErrorCode.ioexception_in_stream, e);
+                throw conn.lobStreamFailure(e);
             }
         }
         upload.finish();
@@ -223,12 +220,9 @@ public class CUBRIDClob implements Clob {
                 }
             }
         } catch (IOException e) {
-            if (e.getCause() instanceof SQLException) {
-                throw (SQLException) e.getCause();
-            }
-            throw conn.createCUBRIDException(CUBRIDJDBCErrorCode.ioexception_in_stream, e);
+            throw conn.lobStreamFailure(e);
         } finally {
-            closeQuietly(in);
+            CUBRIDConnection.closeLobStreamQuietly(in);
         }
         knownChars = count;
     }
@@ -250,18 +244,20 @@ public class CUBRIDClob implements Clob {
             try {
                 return readChars(in, length);
             } finally {
-                closeQuietly(in);
+                CUBRIDConnection.closeLobStreamQuietly(in);
             }
         }
 
         if (knownChars >= 0 && pos > knownChars) {
             return "";
         }
-        if (seqReader != null && pos == seqPos && conn.touchSeqReader(seqReader)) {
+        if (seqReader != null && pos == seqPos && conn.takeSeqReader(seqReader)) {
             try {
                 return readOn(length);
             } catch (SQLException e) {
-                /* the cursor is gone with its transaction; start over below */
+                if (!conn.canReadLobAgain(e)) {
+                    throw e;
+                }
                 closeSeqReader();
             }
         } else {
@@ -283,35 +279,38 @@ public class CUBRIDClob implements Clob {
                 }
                 return s;
             } finally {
-                closeQuietly(in);
+                CUBRIDConnection.closeLobStreamQuietly(in);
             }
         }
         seqReader = new PushbackReader(in, 1);
         seqPos = pos;
-        /* the connection keeps a few such readers and closes the least recently used */
-        conn.keepSeqReader(seqReader);
         return readOn(length);
     }
 
     private String readOn(int length) throws SQLException {
         String s;
+        boolean ended;
         try {
             s = readChars(seqReader, length);
+            ended = s.length() < length || atEnd();
         } catch (SQLException e) {
             closeSeqReader();
             throw e;
         }
         seqPos += s.length();
         lastEnd = seqPos;
-        if (s.length() < length || atEnd()) {
+        if (ended) {
             knownChars = seqPos - 1;
             closeSeqReader();
+        } else {
+            /* the connection keeps a few such readers and closes the least recently used */
+            conn.keepSeqReader(seqReader);
         }
         return s;
     }
 
     /* a window that ends where the value does lets the reader go now */
-    private boolean atEnd() {
+    private boolean atEnd() throws SQLException {
         try {
             int ch = seqReader.read();
             if (ch < 0) {
@@ -319,7 +318,12 @@ public class CUBRIDClob implements Clob {
             }
             seqReader.unread(ch);
         } catch (IOException e) {
-            /* left to the next window, which starts over if the reader is gone */
+            SQLException failure = conn.lobStreamFailure(e);
+            if (!conn.canReadLobAgain(failure)) {
+                throw failure;
+            }
+            // This window is complete, so the caller gets it. The next one finds the download gone
+            // and starts another.
         }
         return false;
     }
@@ -337,27 +341,16 @@ public class CUBRIDClob implements Clob {
                 sb.append(buf, 0, got);
             }
         } catch (IOException e) {
-            if (e.getCause() instanceof SQLException) {
-                throw (SQLException) e.getCause();
-            }
-            throw conn.createCUBRIDException(CUBRIDJDBCErrorCode.ioexception_in_stream, e);
+            throw conn.lobStreamFailure(e);
         }
         return sb.toString();
     }
 
     private void closeSeqReader() {
         if (seqReader != null) {
-            conn.dropSeqReader(seqReader);
-            closeQuietly(seqReader);
+            conn.takeSeqReader(seqReader);
+            CUBRIDConnection.closeLobStreamQuietly(seqReader);
             seqReader = null;
-        }
-    }
-
-    private static void closeQuietly(Reader in) {
-        try {
-            in.close();
-        } catch (IOException e) {
-            /* the read already produced its result; a failed close adds nothing the caller can act on */
         }
     }
 
@@ -414,11 +407,8 @@ public class CUBRIDClob implements Clob {
                     toSkip -= skipped;
                 }
             } catch (IOException e) {
-                closeQuietly(in);
-                if (e.getCause() instanceof SQLException) {
-                    throw (SQLException) e.getCause();
-                }
-                throw conn.createCUBRIDException(CUBRIDJDBCErrorCode.ioexception_in_stream, e);
+                CUBRIDConnection.closeLobStreamQuietly(in);
+                throw conn.lobStreamFailure(e);
             }
         }
         return in;
@@ -459,10 +449,7 @@ public class CUBRIDClob implements Clob {
         try {
             writeChars(chars, 0, len);
         } catch (IOException e) {
-            if (e.getCause() instanceof SQLException) {
-                throw (SQLException) e.getCause();
-            }
-            throw conn.createCUBRIDException(CUBRIDJDBCErrorCode.ioexception_in_stream, e);
+            throw conn.lobStreamFailure(e);
         }
         return len;
     }

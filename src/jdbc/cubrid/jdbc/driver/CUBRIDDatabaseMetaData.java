@@ -1740,13 +1740,14 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
         CUBRIDResultSetWithoutQuery rs =
                 new CUBRIDResultSetWithoutQuery(8, types, names, nullable, null);
 
-        if (!con.supportsExtendedSchemaInfo()) {
+        if (table == null || !con.supportsExtendedSchemaInfo()) {
             return rs;
         }
 
+        String tableName = schema == null ? table : schema + "." + table;
         try (UStatement us =
                 requestSchemaInfo(
-                        USchType.SCH_ATTRIBUTE, table, null, null, ATTR_NAME_PATTERN_MATCH)) {
+                        USchType.SCH_ATTRIBUTE, tableName, null, null, ATTR_NAME_PATTERN_MATCH)) {
             Object[] value = new Object[8];
             value[7] = (short) versionColumnNotPseudo;
             for (int i = 0; nextSchemaInfoRow(us, i); i++) {

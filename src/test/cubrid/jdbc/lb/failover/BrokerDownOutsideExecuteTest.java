@@ -32,6 +32,7 @@ package cubrid.jdbc.lb.failover;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -308,6 +309,25 @@ public final class BrokerDownOutsideExecuteTest {
         assertTrue(hasFailoverEvent(conn));
         conn.getMetaData().getFunctions(null, null, "f");
 
+        assertEquals(Arrays.asList("rw1", "rw2"), asked);
+        conn.close();
+    }
+
+    @Test
+    public void getVersionColumnsRebindsTheWriteLegWhenTheWriteBrokerIsDown() throws SQLException {
+        final List<String> asked = new ArrayList<>();
+        LoadBalanceConnection conn =
+                sessionOverTwoWriteEndpoints(
+                        catalogQueryFactory("rw1", asked, "getVersionColumns"));
+
+        SQLException failure =
+                assertThrows(
+                        SQLException.class,
+                        () -> conn.getMetaData().getVersionColumns(null, null, "t"));
+
+        assertEquals(UErrorCode.ER_COMMUNICATION, failure.getErrorCode());
+        assertTrue(hasFailoverEvent(conn));
+        conn.getMetaData().getVersionColumns(null, null, "t");
         assertEquals(Arrays.asList("rw1", "rw2"), asked);
         conn.close();
     }

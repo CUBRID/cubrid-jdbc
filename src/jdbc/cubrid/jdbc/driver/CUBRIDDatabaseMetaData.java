@@ -70,6 +70,8 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
     private static final int ATTR_ORDER = 9;
     private static final int ATTR_CLASS_NAME = 10;
     private static final int ATTR_REMARKS = 13;
+    private static final int ATTR_IS_AUTO_INCREMENT = 17;
+    private static final int ATTR_HAS_ON_UPDATE = 18;
 
     CUBRIDConnection con;
     UConnection u_con;
@@ -1165,7 +1167,13 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
             "SQL_DATETIME_SUB",
             "CHAR_OCTET_LENGTH",
             "ORDINAL_POSITION",
-            "IS_NULLABLE"
+            "IS_NULLABLE",
+            "SCOPE_CATALOG",
+            "SCOPE_SCHEMA",
+            "SCOPE_TABLE",
+            "SOURCE_DATA_TYPE",
+            "IS_AUTOINCREMENT",
+            "IS_GENERATEDCOLUMN"
         };
         int[] types = {
             UUType.U_TYPE_VARCHAR,
@@ -1185,11 +1193,17 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
             UUType.U_TYPE_INT,
             UUType.U_TYPE_INT,
             UUType.U_TYPE_INT,
+            UUType.U_TYPE_VARCHAR,
+            UUType.U_TYPE_VARCHAR,
+            UUType.U_TYPE_VARCHAR,
+            UUType.U_TYPE_VARCHAR,
+            UUType.U_TYPE_SHORT,
+            UUType.U_TYPE_VARCHAR,
             UUType.U_TYPE_VARCHAR
         };
         boolean[] nullable = {
             true, true, false, false, false, false, false, true, false, false, false, false, true,
-            true, true, false, false, false
+            true, true, false, false, false, true, true, true, true, false, false
         };
 
         byte flag = 0;
@@ -1207,7 +1221,7 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
             UColumnInfo[] column_info = us.getColumnInfo();
             boolean has_remarks = column_info.length > ATTR_REMARKS;
 
-            int[] precision = new int[18];
+            int[] precision = new int[24];
             precision[0] = 0; /* TABLE_CAT */
             precision[1] = 0; /* TABLE_SCHEM */
             precision[2] = column_info[ATTR_CLASS_NAME].getColumnPrecision(); /* TABLE_NAME */
@@ -1227,10 +1241,16 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
             precision[15] = 4; /* CHAR_OCTET_LENGTH */
             precision[16] = 4; /* ORDINAL_POSITION */
             precision[17] = 3; /* IS_NULLABLE */
+            precision[18] = 0; /* SCOPE_CATALOG */
+            precision[19] = 0; /* SCOPE_SCHEMA */
+            precision[20] = 0; /* SCOPE_TABLE */
+            precision[21] = 0; /* SOURCE_DATA_TYPE */
+            precision[22] = 3; /* IS_AUTOINCREMENT */
+            precision[23] = 3; /* IS_GENERATEDCOLUMN */
 
-            rs = new CUBRIDResultSetWithoutQuery(18, types, names, nullable, precision);
+            rs = new CUBRIDResultSetWithoutQuery(24, types, names, nullable, precision);
 
-            Object[] value = new Object[18];
+            Object[] value = new Object[24];
 
             value[0] = null;
             value[1] = null;
@@ -1241,6 +1261,11 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
             }
             value[13] = null;
             value[14] = null;
+            value[18] = null;
+            value[19] = null;
+            value[20] = null;
+            value[21] = null;
+            value[23] = u_con.isConnectedToGateway() ? "" : "NO";
 
             for (int i = 0; nextSchemaInfoRow(us, i); i++) {
                 // type-independent decisions
@@ -1261,6 +1286,18 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
                     value[17] = "YES";
                 }
                 value[12] = us.getObject(ATTR_DEFAULT);
+
+                int autoIncrement =
+                        column_info.length > ATTR_IS_AUTO_INCREMENT
+                                ? us.getInt(ATTR_IS_AUTO_INCREMENT)
+                                : -1;
+                if (autoIncrement == 1) {
+                    value[22] = "YES";
+                } else if (autoIncrement == 0) {
+                    value[22] = "NO";
+                } else {
+                    value[22] = "";
+                }
 
                 // type-dependent decisions
                 int type = us.getInt(ATTR_DOMAIN);
@@ -1675,9 +1712,6 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
         return rs;
     }
 
-    /*
-     * empty ResultSet
-     */
     public synchronized ResultSet getVersionColumns(String catalog, String schema, String table)
             throws SQLException {
         checkIsOpen();
@@ -1702,9 +1736,35 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
             UUType.U_TYPE_SHORT,
             UUType.U_TYPE_SHORT
         };
-        boolean[] nullable = {true, false, false, false, false, false, false, false};
+        boolean[] nullable = {true, false, false, false, false, true, false, false};
+        CUBRIDResultSetWithoutQuery rs =
+                new CUBRIDResultSetWithoutQuery(8, types, names, nullable, null);
 
-        return new CUBRIDResultSetWithoutQuery(8, types, names, nullable, null);
+        if (!con.supportsExtendedSchemaInfo()) {
+            return rs;
+        }
+
+        try (UStatement us =
+                requestSchemaInfo(
+                        USchType.SCH_ATTRIBUTE, table, null, null, ATTR_NAME_PATTERN_MATCH)) {
+            Object[] value = new Object[8];
+            value[7] = (short) versionColumnNotPseudo;
+            for (int i = 0; nextSchemaInfoRow(us, i); i++) {
+                if (us.getInt(ATTR_HAS_ON_UPDATE) != 1) {
+                    continue;
+                }
+                int type = us.getInt(ATTR_DOMAIN);
+                value[1] = us.getString(ATTR_NAME);
+                value[2] = columnDataType(type);
+                value[3] = columnTypeName(type);
+                value[4] = us.getInt(ATTR_PRECISION);
+                value[6] = (short) us.getInt(ATTR_SCALE);
+                rs.addTuple(value);
+            }
+        }
+        endTransaction();
+
+        return rs;
     }
 
     public synchronized ResultSet getPrimaryKeys(String catalog, String schema, String table)

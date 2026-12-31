@@ -33,6 +33,7 @@ package cubrid.jdbc.driver;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 import cubrid.jdbc.jci.StreamSocket;
 import cubrid.jdbc.jci.UConnection;
@@ -41,6 +42,8 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.util.Arrays;
+import java.util.List;
 import org.junit.Test;
 
 /**
@@ -130,5 +133,15 @@ public final class MetaDataDefaultsTest {
         assertEquals(CUBRIDJDBCErrorCode.dbmetadata_closed, e.getErrorCode());
         e = assertThrows(SQLException.class, () -> meta.getClientInfoProperties());
         assertEquals(CUBRIDJDBCErrorCode.dbmetadata_closed, e.getErrorCode());
+    }
+
+    @Test
+    public void sqlKeywordsListStatistics() throws Exception {
+        StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V13, 0);
+        CUBRIDConnection conn = new CUBRIDConnection(socket, "jdbc:cubrid:stream", "dba");
+
+        List<String> keywords = Arrays.asList(conn.getMetaData().getSQLKeywords().split(", "));
+        assertTrue(keywords.contains("STATISTICS"));
+        assertFalse(keywords.contains("TATISTICS"));
     }
 }

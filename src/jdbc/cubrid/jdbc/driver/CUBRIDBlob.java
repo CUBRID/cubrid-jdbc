@@ -32,6 +32,7 @@
 package cubrid.jdbc.driver;
 
 import cubrid.jdbc.jci.UGetTypeConvertedValue;
+import cubrid.jdbc.jci.UInternalLobValue;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -53,6 +54,7 @@ public class CUBRIDBlob implements Blob {
     private byte[] internalLocator = null;
     private byte[] internalContent = null;
     private long internalLength = 0;
+    private UInternalLobValue small = null; // a stored value read whole
     private CUBRIDInternalLobUpload upload = null;
 
     /* where getBytes () can go on without starting over: its open stream, the position it delivers
@@ -72,7 +74,9 @@ public class CUBRIDBlob implements Blob {
     }
 
     /* read from a result set: the column carried a locator, not the content */
-    public CUBRIDBlob(CUBRIDConnection conn, long byteLength, byte[] locator) throws SQLException {
+    public CUBRIDBlob(
+            CUBRIDConnection conn, long byteLength, byte[] locator, UInternalLobValue small)
+            throws SQLException {
         if (conn == null || locator == null || byteLength < 0) {
             throw new CUBRIDException(CUBRIDJDBCErrorCode.invalid_value);
         }
@@ -80,6 +84,7 @@ public class CUBRIDBlob implements Blob {
         this.conn = conn;
         this.internalLocator = locator;
         this.internalLength = byteLength;
+        this.small = small;
     }
 
     /* a value with no storage behind it (a scalar function result, or other data read as a Blob) */
@@ -127,20 +132,22 @@ public class CUBRIDBlob implements Blob {
             length = (int) remaining;
         }
 
-        if (internalContent != null) {
+        if (wholeContent() != null) {
             InputStream in = getBinaryStream(pos, length);
             try {
                 return readBytes(in, length);
             } finally {
-                closeQuietly(in);
+                CUBRIDConnection.closeLobStreamQuietly(in);
             }
         }
 
-        if (seqStream != null && pos == seqPos && conn.touchSeqReader(seqStream)) {
+        if (seqStream != null && pos == seqPos && conn.takeSeqReader(seqStream)) {
             try {
                 return readOn(length);
             } catch (SQLException e) {
-                /* the cursor is gone with its transaction; start over below */
+                if (!conn.canReadLobAgain(e)) {
+                    throw e;
+                }
                 closeSeqStream();
             }
         } else {
@@ -155,13 +162,11 @@ public class CUBRIDBlob implements Blob {
                 lastEnd = pos + b.length;
                 return b;
             } finally {
-                closeQuietly(in);
+                CUBRIDConnection.closeLobStreamQuietly(in);
             }
         }
         seqStream = getBinaryStream(pos, remaining);
         seqPos = pos;
-        /* the connection keeps a few such streams and closes the least recently used */
-        conn.keepSeqReader(seqStream);
         return readOn(length);
     }
 
@@ -177,6 +182,9 @@ public class CUBRIDBlob implements Blob {
         lastEnd = seqPos;
         if (b.length < length || seqPos > internalLength) {
             closeSeqStream();
+        } else {
+            /* the connection keeps a few such streams and closes the least recently used */
+            conn.keepSeqReader(seqStream);
         }
         return b;
     }
@@ -193,10 +201,7 @@ public class CUBRIDBlob implements Blob {
                 total += got;
             }
         } catch (IOException e) {
-            if (e.getCause() instanceof SQLException) {
-                throw (SQLException) e.getCause();
-            }
-            throw conn.createCUBRIDException(CUBRIDJDBCErrorCode.ioexception_in_stream, e);
+            throw conn.lobStreamFailure(e);
         }
 
         if (total < buf.length) {
@@ -209,17 +214,9 @@ public class CUBRIDBlob implements Blob {
 
     private void closeSeqStream() {
         if (seqStream != null) {
-            conn.dropSeqReader(seqStream);
-            closeQuietly(seqStream);
+            conn.takeSeqReader(seqStream);
+            CUBRIDConnection.closeLobStreamQuietly(seqStream);
             seqStream = null;
-        }
-    }
-
-    private static void closeQuietly(InputStream in) {
-        try {
-            in.close();
-        } catch (IOException e) {
-            /* the read already produced its result; a failed close adds nothing the caller can act on */
         }
     }
 
@@ -238,11 +235,12 @@ public class CUBRIDBlob implements Blob {
             throw CUBRIDException.notSupported();
         }
 
-        if (internalContent != null) {
-            int from = (int) Math.min(pos - 1, internalContent.length);
-            int avail = internalContent.length - from;
+        byte[] content = wholeContent();
+        if (content != null) {
+            int from = (int) Math.min(pos - 1, content.length);
+            int avail = content.length - from;
             int span = (length < avail) ? (int) length : avail;
-            return new java.io.ByteArrayInputStream(internalContent, from, span);
+            return new java.io.ByteArrayInputStream(content, from, span);
         }
 
         /* the server positions its own cursor, so the bytes before pos never cross the network;
@@ -297,6 +295,15 @@ public class CUBRIDBlob implements Blob {
         upload = null;
         internalLocator = null;
         internalContent = null;
+        small = null;
+    }
+
+    /* the content when it is here or a small stored value's, else null: the value is streamed */
+    private byte[] wholeContent() throws SQLException {
+        if (internalContent == null && small != null) {
+            return small.read(conn.getUConnection());
+        }
+        return internalContent;
     }
 
     private void checkFreed() throws SQLException {

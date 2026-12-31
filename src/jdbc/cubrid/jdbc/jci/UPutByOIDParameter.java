@@ -75,8 +75,11 @@ class UPutByOIDParameter extends UParameter {
     synchronized void writeParameter(UOutputBuffer outBuffer) throws UJciException {
         try {
             for (int i = 0; i < number; i++) {
-                if (attributeNames[i] != null) outBuffer.addStringWithNull(attributeNames[i]);
-                else outBuffer.addNull();
+                if (attributeNames[i] != null) {
+                    outBuffer.addStringWithNull(attributeNames[i]);
+                } else {
+                    outBuffer.addOmitted();
+                }
                 outBuffer.addType(types[i]);
                 outBuffer.writeParameter(types[i], values[i], false);
             }

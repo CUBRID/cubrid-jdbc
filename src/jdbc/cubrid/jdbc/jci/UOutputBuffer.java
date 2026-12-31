@@ -57,6 +57,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Locale;
 import java.util.TimeZone;
@@ -135,7 +136,16 @@ class UOutputBuffer {
         return len + 4;
     }
 
+    /*
+     * The NULL of a BIT or BIT VARYING sent with size 0 would be stored as an empty bit string,
+     * and an older broker breaks the connection on -1.
+     */
     int addNull() throws IOException {
+        dataBuffer.writeInt(u_con.brokerSpeaksV13() ? -1 : 0);
+        return 4;
+    }
+
+    int addOmitted() throws IOException {
         dataBuffer.writeInt(0);
         return 4;
     }
@@ -583,6 +593,14 @@ class UOutputBuffer {
                     }
                     return addOID((CUBRIDOID) value);
                 }
+            case UUType.U_TYPE_BLOB:
+            case UUType.U_TYPE_CLOB:
+                if (!(value instanceof UStatement.InternalLobContent)) {
+                    throw u_con.createJciException(UErrorCode.ER_TYPE_CONVERSION);
+                }
+                /* a counted NUL after it, as after a string: no bytes at all would be a NULL */
+                byte[] content = ((UStatement.InternalLobContent) value).bytes;
+                return addBytes(Arrays.copyOf(content, content.length + 1));
             case UUType.U_TYPE_INTERNAL_BLOB_UPLOAD:
             case UUType.U_TYPE_INTERNAL_CLOB_UPLOAD:
                 if (!(value instanceof byte[])) {

@@ -425,8 +425,11 @@ public abstract class UConnection {
             outBuffer.newRequest(output, UFunctionCode.GET_BY_OID);
             outBuffer.addOID(oid);
             for (int i = 0; attributeName != null && i < attributeName.length; i++) {
-                if (attributeName[i] != null) outBuffer.addStringWithNull(attributeName[i]);
-                else outBuffer.addNull();
+                if (attributeName[i] != null) {
+                    outBuffer.addStringWithNull(attributeName[i]);
+                } else {
+                    outBuffer.addOmitted();
+                }
             }
 
             UInputBuffer inBuffer;
@@ -590,10 +593,16 @@ public abstract class UConnection {
 
             outBuffer.newRequest(output, UFunctionCode.GET_SCHEMA_INFO);
             outBuffer.addInt(type);
-            if (arg1 == null) outBuffer.addNull();
-            else outBuffer.addStringWithNull(arg1);
-            if (arg2 == null) outBuffer.addNull();
-            else outBuffer.addStringWithNull(arg2);
+            if (arg1 == null) {
+                outBuffer.addOmitted();
+            } else {
+                outBuffer.addStringWithNull(arg1);
+            }
+            if (arg2 == null) {
+                outBuffer.addOmitted();
+            } else {
+                outBuffer.addStringWithNull(arg2);
+            }
             outBuffer.addByte(flag);
 
             outBuffer.addInt(shard_id);
@@ -647,8 +656,11 @@ public abstract class UConnection {
             outBuffer.addInt((int) remainingTime);
 
             for (int i = 0; i < batchSqlStmt.length; i++) {
-                if (batchSqlStmt[i] != null) outBuffer.addStringWithNull(batchSqlStmt[i]);
-                else outBuffer.addNull();
+                if (batchSqlStmt[i] != null) {
+                    outBuffer.addStringWithNull(batchSqlStmt[i]);
+                } else {
+                    outBuffer.addOmitted();
+                }
             }
 
             UInputBuffer inBuffer;
@@ -786,8 +798,11 @@ public abstract class UConnection {
             outBuffer.addByte(UConnection.DROP_ELEMENT_IN_SEQUENCE);
             outBuffer.addOID(oid);
             outBuffer.addInt(index);
-            if (attributeName == null) outBuffer.addNull();
-            else outBuffer.addStringWithNull(attributeName);
+            if (attributeName == null) {
+                outBuffer.addOmitted();
+            } else {
+                outBuffer.addStringWithNull(attributeName);
+            }
 
             send_recv_msg();
         } catch (UJciException e) {
@@ -813,8 +828,11 @@ public abstract class UConnection {
             outBuffer.newRequest(output, UFunctionCode.RELATED_TO_COLLECTION);
             outBuffer.addByte(UConnection.GET_SIZE_OF_COLLECTION);
             outBuffer.addOID(oid);
-            if (attributeName == null) outBuffer.addNull();
-            else outBuffer.addStringWithNull(attributeName);
+            if (attributeName == null) {
+                outBuffer.addOmitted();
+            } else {
+                outBuffer.addStringWithNull(attributeName);
+            }
 
             UInputBuffer inBuffer;
             inBuffer = send_recv_msg();

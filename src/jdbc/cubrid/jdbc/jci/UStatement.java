@@ -548,10 +548,8 @@ public class UStatement implements AutoCloseable {
 
     /* A BLOB/CLOB value small enough to go with the statement, as a string does. */
     public void bindInternalLob(int index, boolean blob, byte[] content) {
-        bindValue(
-                index,
-                blob ? UUType.U_TYPE_BLOB : UUType.U_TYPE_CLOB,
-                new InternalLobContent(content));
+        InternalLobValue v = internalLobContent(blob, content);
+        bindValue(index, v.type, v.value);
     }
 
     /* Told from the byte[] an updatable result set gives a BLOB/CLOB column, which is refused. */
@@ -565,8 +563,8 @@ public class UStatement implements AutoCloseable {
 
     /* Each upload is made for one binding, so it is released if discarded before an execute. */
     public void bindInternalLobUpload(int index, boolean blob, long token, long dataLength) {
-        InternalLobUpload v = internalLobUpload(blob, token, dataLength);
-        bindValue(index, v.type, v.marker);
+        InternalLobValue v = internalLobUpload(blob, token, dataLength);
+        bindValue(index, v.type, v.value);
         if (errorHandler.getErrorCode() != UErrorCode.ER_NO_ERROR) {
             relatedConnection.getStream().uploadRelease(Collections.singletonList(token));
             return;
@@ -576,18 +574,23 @@ public class UStatement implements AutoCloseable {
         }
     }
 
-    /* the marker naming an internal LOB already streamed to the server */
-    public static final class InternalLobUpload {
+    /* a BLOB/CLOB as a request sends it: its content, or the marker naming its upload */
+    public static final class InternalLobValue {
         final byte type;
-        final byte[] marker;
+        final Object value;
 
-        InternalLobUpload(byte type, byte[] marker) {
+        InternalLobValue(byte type, Object value) {
             this.type = type;
-            this.marker = marker;
+            this.value = value;
         }
     }
 
-    public static InternalLobUpload internalLobUpload(boolean blob, long token, long dataLength) {
+    public static InternalLobValue internalLobContent(boolean blob, byte[] content) {
+        return new InternalLobValue(
+                blob ? UUType.U_TYPE_BLOB : UUType.U_TYPE_CLOB, new InternalLobContent(content));
+    }
+
+    public static InternalLobValue internalLobUpload(boolean blob, long token, long dataLength) {
         String marker =
                 "@internal_lob_upload:"
                         + (blob ? "B:" : "C:")
@@ -596,7 +599,7 @@ public class UStatement implements AutoCloseable {
                         + dataLength
                         + ":"
                         + (blob ? dataLength * 8 : dataLength);
-        return new InternalLobUpload(
+        return new InternalLobValue(
                 blob ? UUType.U_TYPE_INTERNAL_BLOB_UPLOAD : UUType.U_TYPE_INTERNAL_CLOB_UPLOAD,
                 marker.getBytes(java.nio.charset.Charset.forName("US-ASCII")));
     }

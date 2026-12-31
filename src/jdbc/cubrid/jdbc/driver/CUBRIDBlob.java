@@ -39,6 +39,8 @@ import java.io.OutputStream;
 import java.nio.charset.Charset;
 import java.sql.Blob;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * A BLOB value: an internal LOB. An external LOB (BFILE) is {@link CUBRIDBfile}.
@@ -56,6 +58,9 @@ public class CUBRIDBlob implements Blob {
     private long internalLength = 0;
     private UInternalLobValue small = null; // a stored value read whole
     private CUBRIDInternalLobUpload upload = null;
+
+    private final List<CUBRIDInternalLobInputStream> givenStreams =
+            new ArrayList<CUBRIDInternalLobInputStream>();
 
     /* where getBytes () can go on without starting over: its open stream, the position it delivers
      * next, and the end of the last window */
@@ -246,7 +251,8 @@ public class CUBRIDBlob implements Blob {
         /* the server positions its own cursor, so the bytes before pos never cross the network;
          * length bounds the window per JDBC 4.0 */
         return new CUBRIDInternalLobInputStream(
-                conn.getUConnection(), internalLocator, internalLength, pos - 1, length);
+                        conn.getUConnection(), internalLocator, internalLength, pos - 1, length)
+                .keepIn(givenStreams);
     }
 
     public long position(byte[] pattern, long start) throws SQLException {
@@ -285,12 +291,13 @@ public class CUBRIDBlob implements Blob {
         throw CUBRIDException.notSupported();
     }
 
-    /* JDK 1.6 */
+    /* JDK 1.6. A stream still open ends too: its download holds the table lock. */
     public synchronized void free() throws SQLException {
         if (upload != null) {
             upload.abort();
         }
         closeSeqStream();
+        CUBRIDInternalLobInputStream.closeAll(givenStreams);
         conn = null;
         upload = null;
         internalLocator = null;

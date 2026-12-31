@@ -38,6 +38,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.sql.SQLException;
+import java.util.Iterator;
+import java.util.List;
 
 /**
  * A forward-only stream over an internal LOB value.
@@ -95,6 +97,33 @@ public class CUBRIDInternalLobInputStream extends InputStream {
             long end = startOffset + length;
             this.endLimit = (end < totalLength) ? end : totalLength;
         }
+    }
+
+    /* Adds this to the streams its Blob or Clob gave out, for its free () to close. */
+    CUBRIDInternalLobInputStream keepIn(List<CUBRIDInternalLobInputStream> given) {
+        synchronized (given) {
+            for (Iterator<CUBRIDInternalLobInputStream> it = given.iterator(); it.hasNext(); ) {
+                if (it.next().isSpent()) {
+                    it.remove();
+                }
+            }
+            given.add(this);
+        }
+        return this;
+    }
+
+    static void closeAll(List<CUBRIDInternalLobInputStream> given) {
+        synchronized (given) {
+            for (CUBRIDInternalLobInputStream in : given) {
+                CUBRIDConnection.closeLobStreamQuietly(in);
+            }
+            given.clear();
+        }
+    }
+
+    /* Read to its end, and with no handle left to release: a length limit ends it before the value. */
+    private boolean isSpent() {
+        return closed || (handle == 0 && chunkPos >= chunkLen && (eof || delivered >= endLimit));
     }
 
     private void checkOpen() throws IOException {

@@ -53,6 +53,7 @@ class UPutByOIDParameter extends UParameter {
         }
 
         byte[] pTypes = new byte[number];
+        Object[] sent = pValues.clone();
         attributeNames = new String[number];
 
         for (int i = 0; i < number; i++) {
@@ -60,6 +61,10 @@ class UPutByOIDParameter extends UParameter {
 
             if (pValues[i] == null) {
                 pTypes[i] = UUType.U_TYPE_NULL;
+            } else if (pValues[i] instanceof UStatement.InternalLobValue) {
+                UStatement.InternalLobValue lob = (UStatement.InternalLobValue) pValues[i];
+                pTypes[i] = lob.type;
+                sent[i] = lob.value;
             } else {
                 pTypes[i] = UUType.getObjectDBtype(pValues[i]);
                 if (pTypes[i] == UUType.U_TYPE_NULL
@@ -69,7 +74,7 @@ class UPutByOIDParameter extends UParameter {
                 }
             }
         }
-        setParameters(pTypes, pValues);
+        setParameters(pTypes, sent);
     }
 
     synchronized void writeParameter(UOutputBuffer outBuffer) throws UJciException {

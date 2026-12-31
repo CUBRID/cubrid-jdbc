@@ -31,7 +31,10 @@
 package cubrid.jdbc.jci;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /*
  * The byte-stream requests of PROTOCOL_V13 (UFunctionCode.STREAM_*). An upload, opened by a
@@ -70,6 +73,9 @@ public final class UStream {
 
     private final UConnection conn;
     private boolean readsNoValues = false; // the CAS answered that it has no INTERNAL_LOB_READ
+
+    /* the handles of the downloads neither read to the end nor released; guarded by conn */
+    private final Set<Long> openReads = new HashSet<Long>();
 
     UStream(UConnection conn) {
         this.conn = conn;
@@ -136,20 +142,31 @@ public final class UStream {
                         && (firstMax == 0 || (buf != null && firstMax <= buf.length))
                         && reply != null
                         && reply.length >= 2;
-        return request(
-                UFunctionCode.STREAM_READ_OPEN,
-                valid,
-                out -> {
-                    out.addInt(streamKind);
-                    out.addBytes(config);
-                    out.addInt(firstMax);
-                    out.addByte(readFlags(flags));
-                },
-                in -> {
-                    long handle = in.readLong();
-                    readPiece(in, buf, 0, firstMax, reply);
-                    return handle;
-                });
+        synchronized (conn) {
+            if (!conn.isActive()) {
+                /* the handles went with their transaction */
+                openReads.clear();
+            }
+            long opened =
+                    request(
+                            UFunctionCode.STREAM_READ_OPEN,
+                            valid,
+                            out -> {
+                                out.addInt(streamKind);
+                                out.addBytes(config);
+                                out.addInt(firstMax);
+                                out.addByte(readFlags(flags));
+                            },
+                            in -> {
+                                long handle = in.readLong();
+                                readPiece(in, buf, 0, firstMax, reply);
+                                return handle;
+                            });
+            if (opened > 0 && (reply[1] & FLAG_RELEASED) == 0) {
+                openReads.add(opened);
+            }
+            return opened;
+        }
     }
 
     /* Reads at most max bytes into buf at offset, and the core sends at most READ_MAX_CHUNK of them;
@@ -184,6 +201,9 @@ public final class UStream {
                             int[] reply = new int[2];
                             readPiece(in, buf, offset, max, reply);
                             replyFlags[0] = reply[1];
+                            if ((reply[1] & FLAG_RELEASED) != 0) {
+                                openReads.remove(handle);
+                            }
                             return reply[0];
                         });
     }
@@ -194,6 +214,7 @@ public final class UStream {
     // UFunctionCode.STREAM_RELEASE
     public int release(final long handle) {
         synchronized (conn) {
+            openReads.remove(handle);
             if (conn.needReconnection && !conn.isClosed) {
                 conn.errorHandler = new UError(conn);
                 return 0;
@@ -208,6 +229,19 @@ public final class UStream {
                             out.addByte(conn.getAutoCommit() ? (byte) 1 : (byte) 0);
                         },
                         UInputBuffer::getResCode);
+    }
+
+    /* Releases the downloads left open, whose table locks would last into the work of whoever gets
+     * this connection next. */
+    public void releaseOpenReads() {
+        synchronized (conn) {
+            if (conn.isActive()) {
+                for (long handle : new ArrayList<Long>(openReads)) {
+                    release(handle);
+                }
+            }
+            openReads.clear();
+        }
     }
 
     /* Drops internal-LOB uploads a statement discarded before any execute sent them; the CAS keeps

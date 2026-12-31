@@ -43,6 +43,8 @@ import java.io.Writer;
 import java.nio.charset.Charset;
 import java.sql.Clob;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * A CLOB value: an internal LOB. An external LOB (CFILE) is {@link CUBRIDCfile}.
@@ -66,6 +68,9 @@ public class CUBRIDClob implements Clob {
     private CUBRIDInternalLobUpload upload = null;
     private Writer uploadWriter = null;
     private long charsWritten = 0;
+
+    private final List<CUBRIDInternalLobInputStream> givenStreams =
+            new ArrayList<CUBRIDInternalLobInputStream>();
 
     /* where getSubString () can go on without starting over: its open reader, and the end of its last window */
     private PushbackReader seqReader = null;
@@ -391,10 +396,11 @@ public class CUBRIDClob implements Clob {
         Reader in =
                 new InputStreamReader(
                         new CUBRIDInternalLobInputStream(
-                                conn.getUConnection(),
-                                internalLocator,
-                                internalLength,
-                                bytePerChar ? pos - 1 : 0),
+                                        conn.getUConnection(),
+                                        internalLocator,
+                                        internalLength,
+                                        bytePerChar ? pos - 1 : 0)
+                                .keepIn(givenStreams),
                         Charset.forName(charsetName));
         if (!bytePerChar && pos > 1) {
             long toSkip = pos - 1;
@@ -422,7 +428,8 @@ public class CUBRIDClob implements Clob {
             return new java.io.ByteArrayInputStream(content);
         }
         return new CUBRIDInternalLobInputStream(
-                conn.getUConnection(), internalLocator, internalLength, 0);
+                        conn.getUConnection(), internalLocator, internalLength, 0)
+                .keepIn(givenStreams);
     }
 
     public long position(String searchstr, long start) throws SQLException {
@@ -512,12 +519,13 @@ public class CUBRIDClob implements Clob {
         throw CUBRIDException.notSupported();
     }
 
-    /* JDK 1.6 */
+    /* JDK 1.6. A stream still open ends too: its download holds the table lock. */
     public synchronized void free() throws SQLException {
         if (upload != null) {
             upload.abort();
         }
         closeSeqReader();
+        CUBRIDInternalLobInputStream.closeAll(givenStreams);
         conn = null;
         upload = null;
         uploadWriter = null;

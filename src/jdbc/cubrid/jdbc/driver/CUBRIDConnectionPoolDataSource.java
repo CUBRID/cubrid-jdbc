@@ -33,7 +33,6 @@ package cubrid.jdbc.driver;
 
 import java.io.Serializable;
 import java.sql.SQLException;
-import java.util.Properties;
 import javax.naming.NamingException;
 import javax.naming.Reference;
 import javax.naming.Referenceable;
@@ -81,16 +80,7 @@ public class CUBRIDConnectionPoolDataSource extends CUBRIDPoolDataSourceBase
                         null);
             }
 
-            CUBRIDDriver driver = new CUBRIDDriver();
-            Properties props = new Properties();
-
-            if (username != null) {
-                props.setProperty("user", username);
-            }
-            if (passwd != null) {
-                props.setProperty("password", passwd);
-            }
-            CUBRIDConnection c_con = (CUBRIDConnection) driver.connect(getUrl(), props);
+            CUBRIDConnection c_con = (CUBRIDConnection) connectByUrl(username, passwd);
             poolCon = new CUBRIDPooledConnection(c_con);
         } else {
             if (username == null) {

@@ -36,7 +36,9 @@ import cubrid.jdbc.jci.UConnection;
 import cubrid.jdbc.jci.UJCIManager;
 import java.io.PrintWriter;
 import java.net.InetAddress;
+import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.Properties;
 import java.util.logging.Logger;
 import javax.naming.Reference;
 import javax.naming.StringRefAddr;
@@ -228,6 +230,19 @@ public class CUBRIDDataSourceBase {
         return (dataSourceID + ":" + username);
     }
 
+    Connection connectByUrl(String username, String passwd) throws SQLException {
+        Properties props = new Properties();
+        if (username != null) {
+            props.setProperty("user", username);
+        }
+        if (passwd != null) {
+            props.setProperty("password", passwd);
+        }
+        props.setProperty(
+                CUBRIDDriver.DATA_SOURCE_LOGIN_TIMEOUT_KEY, Integer.toString(getLoginTimeout()));
+        return new CUBRIDDriver().connect(getUrl(), props);
+    }
+
     UConnection connectToServer(String username, String passwd) throws SQLException {
         // UJCIManager.connect() does not connect. Without tryConnect() the first request would.
         UClientSideConnection u_con =
@@ -239,6 +254,7 @@ public class CUBRIDDataSourceBase {
                                 username,
                                 passwd,
                                 getDataSourceID(username));
+        u_con.setConnectionProperties(new ConnectionProperties(getLoginTimeout()));
         try {
             u_con.tryConnect();
         } catch (IllegalArgumentException e) {

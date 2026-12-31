@@ -81,6 +81,19 @@ public class ConnectionProperties {
         }
     }
 
+    public ConnectionProperties() {
+        this(0);
+    }
+
+    ConnectionProperties(int dataSourceLoginTimeout) {
+        connectTimeout =
+                new IntegerConnectionProperty(
+                        "connectTimeout",
+                        getDefaultConnectTimeout(dataSourceLoginTimeout),
+                        0,
+                        UConnection.MAX_CONNECT_TIMEOUT);
+    }
+
     public void setProperties(String properties) throws SQLException {
         if (properties == null) {
             return;
@@ -417,17 +430,15 @@ public class ConnectionProperties {
     IntegerConnectionProperty queryTimeout =
             new IntegerConnectionProperty("queryTimeout", 0, 0, UConnection.MAX_QUERY_TIMEOUT);
 
-    private int getDefaultConnectTimeout() {
+    private int getDefaultConnectTimeout(int dataSourceLoginTimeout) {
+        if (dataSourceLoginTimeout > 0) {
+            return Math.min(dataSourceLoginTimeout, UConnection.MAX_CONNECT_TIMEOUT);
+        }
         int timeout = java.sql.DriverManager.getLoginTimeout();
         return timeout > 0 ? timeout : 30;
     }
 
-    IntegerConnectionProperty connectTimeout =
-            new IntegerConnectionProperty(
-                    "connectTimeout",
-                    getDefaultConnectTimeout(),
-                    0,
-                    UConnection.MAX_CONNECT_TIMEOUT);
+    final IntegerConnectionProperty connectTimeout;
 
     StringConnectionProperty altHosts = new StringConnectionProperty("altHosts", null);
 

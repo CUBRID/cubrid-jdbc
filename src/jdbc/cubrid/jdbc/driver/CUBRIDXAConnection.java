@@ -49,6 +49,7 @@ public class CUBRIDXAConnection extends CUBRIDPooledConnection implements XAConn
     private String databaseName;
     private String username;
     private String passwd;
+    private int loginTimeout;
 
     private CUBRIDXAResource xares;
 
@@ -69,6 +70,7 @@ public class CUBRIDXAConnection extends CUBRIDPooledConnection implements XAConn
         this.databaseName = databaseName;
         this.username = username;
         this.passwd = passwd;
+        this.loginTimeout = xads.getLoginTimeout();
 
         u_con = createUConnection();
 
@@ -181,6 +183,9 @@ public class CUBRIDXAConnection extends CUBRIDPooledConnection implements XAConn
     }
 
     UConnection createUConnection() throws SQLException {
-        return (UJCIManager.connect(serverName, portNumber, databaseName, username, passwd, "xa"));
+        UConnection u =
+                UJCIManager.connect(serverName, portNumber, databaseName, username, passwd, "xa");
+        u.setConnectionProperties(new ConnectionProperties(loginTimeout));
+        return u;
     }
 }

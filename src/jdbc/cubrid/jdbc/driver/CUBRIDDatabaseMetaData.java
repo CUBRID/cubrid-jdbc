@@ -56,6 +56,23 @@ import java.util.StringTokenizer;
 public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
     private static final int SQL_MAX_CHAR_LITERAL_LEN = 1073741823;
 
+    private static final byte CLASS_NAME_PATTERN_MATCH = 1;
+    private static final byte ATTR_NAME_PATTERN_MATCH = 2;
+
+    // Where each value is in a row of the server's answer to SCH_ATTRIBUTE. An older server sends
+    // fewer values, and getInt() returns 0 for a missing one instead of failing.
+    private static final int ATTR_NAME = 0;
+    private static final int ATTR_DOMAIN = 1;
+    private static final int ATTR_SCALE = 2;
+    private static final int ATTR_PRECISION = 3;
+    private static final int ATTR_NON_NULL = 5;
+    private static final int ATTR_DEFAULT = 8;
+    private static final int ATTR_ORDER = 9;
+    private static final int ATTR_CLASS_NAME = 10;
+    private static final int ATTR_REMARKS = 13;
+    private static final int ATTR_IS_AUTO_INCREMENT = 17;
+    private static final int ATTR_HAS_ON_UPDATE = 18;
+
     CUBRIDConnection con;
     UConnection u_con;
     UError error;
@@ -758,20 +775,20 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
         CUBRIDResultSetWithoutQuery rs =
                 new CUBRIDResultSetWithoutQuery(9, types, names, nullable, null);
 
+        if (!con.supportsExtendedSchemaInfo()) {
+            return rs;
+        }
+
         try (UStatement us =
-                requestRoutines(
+                requestSchemaInfo(
                         USchType.SCH_PROCEDURES,
                         schemaPattern,
                         procedureNamePattern,
                         null,
                         (byte) 3)) {
-            if (us == null) {
-                return rs;
-            }
-
             Object[] value = new Object[9];
             value[7] = (short) procedureNoResult;
-            for (int i = 0; nextRoutineRow(us, i); i++) {
+            for (int i = 0; nextSchemaInfoRow(us, i); i++) {
                 value[1] = us.getString(0);
                 value[2] = us.getString(1);
                 value[6] = us.getString(2);
@@ -843,22 +860,22 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
         CUBRIDResultSetWithoutQuery rs =
                 new CUBRIDResultSetWithoutQuery(20, types, names, nullable, null);
 
+        if (!con.supportsExtendedSchemaInfo()) {
+            return rs;
+        }
+
         try (UStatement us =
-                requestRoutines(
+                requestSchemaInfo(
                         USchType.SCH_PROCEDURE_COLUMNS,
                         schemaPattern,
                         procedureNamePattern,
                         columnNamePattern,
                         (byte) 7)) {
-            if (us == null) {
-                return rs;
-            }
-
             Object[] value = new Object[20];
             value[10] = (short) 10;
             value[11] = (short) procedureNullable;
             value[18] = "YES";
-            for (int i = 0; nextRoutineRow(us, i); i++) {
+            for (int i = 0; nextSchemaInfoRow(us, i); i++) {
                 String dataType = us.getString(5);
                 String defaultValue = us.getString(6);
                 boolean quoted =
@@ -1041,7 +1058,7 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
         CUBRIDResultSetWithoutQuery rs =
                 new CUBRIDResultSetWithoutQuery(2, types, names, nullable, null);
 
-        if (!con.isSchemaSupported() || u_con.brokerProtocolVersion() < UConnection.PROTOCOL_V13) {
+        if (!con.supportsExtendedSchemaInfo()) {
             return rs;
         }
 
@@ -1150,7 +1167,13 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
             "SQL_DATETIME_SUB",
             "CHAR_OCTET_LENGTH",
             "ORDINAL_POSITION",
-            "IS_NULLABLE"
+            "IS_NULLABLE",
+            "SCOPE_CATALOG",
+            "SCOPE_SCHEMA",
+            "SCOPE_TABLE",
+            "SOURCE_DATA_TYPE",
+            "IS_AUTOINCREMENT",
+            "IS_GENERATEDCOLUMN"
         };
         int[] types = {
             UUType.U_TYPE_VARCHAR,
@@ -1170,218 +1193,120 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
             UUType.U_TYPE_INT,
             UUType.U_TYPE_INT,
             UUType.U_TYPE_INT,
+            UUType.U_TYPE_VARCHAR,
+            UUType.U_TYPE_VARCHAR,
+            UUType.U_TYPE_VARCHAR,
+            UUType.U_TYPE_VARCHAR,
+            UUType.U_TYPE_SHORT,
+            UUType.U_TYPE_VARCHAR,
             UUType.U_TYPE_VARCHAR
         };
         boolean[] nullable = {
             true, true, false, false, false, false, false, true, false, false, false, false, true,
-            true, true, false, false, false
+            true, true, false, false, false, true, true, true, true, false, false
         };
 
-        UStatement us = null;
-        synchronized (u_con) {
-            int flag = 0;
-            if (tableNamePattern == null || containsWildcard(tableNamePattern)) flag |= 1;
-            if (columnNamePattern == null || containsWildcard(columnNamePattern)) flag |= 2;
-            try {
-                us =
-                        u_con.getSchemaInfo(
-                                USchType.SCH_ATTRIBUTE,
-                                tableNamePattern,
-                                columnNamePattern,
-                                (byte) flag,
-                                shard_id);
-            } catch (IllegalArgumentException e) {
-                throw con.createCUBRIDException(u_con.createConnectError(e));
-            }
-            error = u_con.getRecentError();
-            switch (error.getErrorCode()) {
-                case UErrorCode.ER_NO_ERROR:
-                    break;
-                case UErrorCode.ER_IS_CLOSED:
-                    close();
-                    throw new CUBRIDException(CUBRIDJDBCErrorCode.dbmetadata_closed);
-                default:
-                    throw con.createCUBRIDException(error);
-            }
+        byte flag = 0;
+        if (tableNamePattern == null || containsWildcard(tableNamePattern)) {
+            flag |= CLASS_NAME_PATTERN_MATCH;
+        }
+        if (columnNamePattern == null || containsWildcard(columnNamePattern)) {
+            flag |= ATTR_NAME_PATTERN_MATCH;
         }
 
-        UColumnInfo[] column_info = us.getColumnInfo();
-        boolean has_remarks = false;
-        if (column_info.length > 13) {
-            /*
-             * Attribute schema info may have two types of column info:
-             * i - [0~12]=ATTR_NAME/DOMAIN/SCALE/PRECISION/INDEXED/NON_NULL
-             *     /SHARED/UNIQUE/DEFAULT/ATTR_ORDER/CLASS_NAME
-             *     /SOURCE_CLASS/IS_KEY
-             * ii- [0~12]=i, [13]=REMARKS;
-             */
-            has_remarks = true;
+        CUBRIDResultSetWithoutQuery rs;
+        try (UStatement us =
+                requestSchemaInfo(
+                        USchType.SCH_ATTRIBUTE, tableNamePattern, columnNamePattern, null, flag)) {
+            UColumnInfo[] column_info = us.getColumnInfo();
+            boolean has_remarks = column_info.length > ATTR_REMARKS;
+
+            int[] precision = new int[24];
+            precision[0] = 0; /* TABLE_CAT */
+            precision[1] = 0; /* TABLE_SCHEM */
+            precision[2] = column_info[ATTR_CLASS_NAME].getColumnPrecision(); /* TABLE_NAME */
+            precision[3] = column_info[ATTR_NAME].getColumnPrecision(); /* COLUMN_NAME */
+            precision[4] = 2; /* DATA_TYPE */
+            precision[5] = 16; /* TYPE_NAME */
+            precision[6] = 4; /* COLUMN_SIZE */
+            precision[7] = 0; /* BUFFER_LENGTH */
+            precision[8] = 4; /* DECIMAL_DIGITS */
+            precision[9] = 0; /* NUM_PREC_RADIX */
+            precision[10] = 4; /* NULLABLE */
+            precision[11] =
+                    has_remarks ? column_info[ATTR_REMARKS].getColumnPrecision() : 0; /* REMARKS */
+            precision[12] = column_info[ATTR_DEFAULT].getColumnPrecision(); /* COLUMN_DEF */
+            precision[13] = 0; /* SQL_DATA_TYPE */
+            precision[14] = 0; /* SQL_DATETIME_SUB */
+            precision[15] = 4; /* CHAR_OCTET_LENGTH */
+            precision[16] = 4; /* ORDINAL_POSITION */
+            precision[17] = 3; /* IS_NULLABLE */
+            precision[18] = 0; /* SCOPE_CATALOG */
+            precision[19] = 0; /* SCOPE_SCHEMA */
+            precision[20] = 0; /* SCOPE_TABLE */
+            precision[21] = 0; /* SOURCE_DATA_TYPE */
+            precision[22] = 3; /* IS_AUTOINCREMENT */
+            precision[23] = 3; /* IS_GENERATEDCOLUMN */
+
+            rs = new CUBRIDResultSetWithoutQuery(24, types, names, nullable, precision);
+
+            Object[] value = new Object[24];
+
+            value[0] = null;
+            value[1] = null;
+            value[7] = null;
+            value[9] = new Integer(10);
+            if (has_remarks == false) {
+                value[11] = null; /* REMARKS */
+            }
+            value[13] = null;
+            value[14] = null;
+            value[18] = null;
+            value[19] = null;
+            value[20] = null;
+            value[21] = null;
+            value[23] = u_con.isConnectedToGateway() ? "" : "NO";
+
+            for (int i = 0; nextSchemaInfoRow(us, i); i++) {
+                // type-independent decisions
+                extractSchemaAndTable(us.getString(ATTR_CLASS_NAME), value, 1, 2);
+                value[3] = us.getString(ATTR_NAME);
+                value[6] = us.getInt(ATTR_PRECISION);
+                value[15] = us.getInt(ATTR_PRECISION);
+                value[8] = us.getInt(ATTR_SCALE);
+                if (has_remarks == true) {
+                    value[11] = us.getString(ATTR_REMARKS);
+                }
+                value[16] = us.getInt(ATTR_ORDER);
+                if (us.getInt(ATTR_NON_NULL) == 1) {
+                    value[10] = new Integer(columnNoNulls);
+                    value[17] = "NO";
+                } else {
+                    value[10] = new Integer(columnNullable);
+                    value[17] = "YES";
+                }
+                value[12] = us.getObject(ATTR_DEFAULT);
+
+                int autoIncrement =
+                        column_info.length > ATTR_IS_AUTO_INCREMENT
+                                ? us.getInt(ATTR_IS_AUTO_INCREMENT)
+                                : -1;
+                if (autoIncrement == 1) {
+                    value[22] = "YES";
+                } else if (autoIncrement == 0) {
+                    value[22] = "NO";
+                } else {
+                    value[22] = "";
+                }
+
+                // type-dependent decisions
+                int type = us.getInt(ATTR_DOMAIN);
+                value[4] = columnDataType(type);
+                value[5] = columnTypeName(type);
+
+                rs.addTuple(value);
+            }
         }
-
-        int[] precision = new int[18];
-        precision[0] = 0; /* TABLE_CAT */
-        precision[1] = 0; /* TABLE_SCHEM */
-        precision[2] = column_info[10].getColumnPrecision(); /* TABLE_NAME */
-        precision[3] = column_info[0].getColumnPrecision(); /* COLUMN_NAME */
-        precision[4] = 2; /* DATA_TYPE */
-        precision[5] = 16; /* TYPE_NAME */
-        precision[6] = 4; /* COLUMN_SIZE */
-        precision[7] = 0; /* BUFFER_LENGTH */
-        precision[8] = 4; /* DECIMAL_DIGITS */
-        precision[9] = 0; /* NUM_PREC_RADIX */
-        precision[10] = 4; /* NULLABLE */
-        precision[11] = has_remarks ? column_info[13].getColumnPrecision() : 0; /* REMARKS */
-        precision[12] = column_info[8].getColumnPrecision();
-        ; /* COLUMN_DEF */
-        precision[13] = 0; /* SQL_DATA_TYPE */
-        precision[14] = 0; /* SQL_DATETIME_SUB */
-        precision[15] = 4; /* CHAR_OCTET_LENGTH */
-        precision[16] = 4; /* ORDINAL_POSITION */
-        precision[17] = 3; /* IS_NULLABLE */
-
-        CUBRIDResultSetWithoutQuery rs =
-                new CUBRIDResultSetWithoutQuery(18, types, names, nullable, precision);
-
-        Object[] value = new Object[18];
-
-        value[0] = null;
-        value[1] = null;
-        value[7] = null;
-        value[9] = new Integer(10);
-        if (has_remarks == false) {
-            value[11] = null; /* REMARKS */
-        }
-        value[13] = null;
-        value[14] = null;
-
-        int i = 0;
-        while (true) {
-            us.moveCursor(i++, UStatement.CURSOR_SET);
-            if (us.getRecentError().getErrorCode() != UErrorCode.ER_NO_ERROR) break;
-            us.fetch();
-            int err_code = us.getRecentError().getErrorCode();
-            if (err_code != UErrorCode.ER_NO_ERROR && err_code != UErrorCode.ER_WAS_NULL) {
-                throw con.createCUBRIDException(us.getRecentError());
-            }
-
-            // type-independent decisions
-            extractSchemaAndTable(us.getString(10), value, 1, 2);
-            value[3] = us.getString(0);
-            value[6] = value[15] = new Integer(us.getInt(3));
-            value[8] = new Integer(us.getInt(2));
-            if (has_remarks == true) {
-                value[11] = us.getString(13);
-            }
-            value[16] = new Integer(us.getInt(9));
-            if (us.getInt(5) == 1) {
-                value[10] = new Integer(columnNoNulls);
-                value[17] = "NO";
-            } else {
-                value[10] = new Integer(columnNullable);
-                value[17] = "YES";
-            }
-            value[12] = us.getObject(8);
-
-            // type-dependent decisions
-            int type = us.getInt(1);
-            if (type == UUType.U_TYPE_BIT) {
-                value[4] = new Short((short) java.sql.Types.BINARY);
-                value[5] = "BIT";
-            } else if (type == UUType.U_TYPE_VARBIT) {
-                value[4] = new Short((short) java.sql.Types.VARBINARY);
-                value[5] = "BIT VARYING";
-            } else if (type == UUType.U_TYPE_CHAR) {
-                value[4] = new Short((short) java.sql.Types.CHAR);
-                value[5] = "CHAR";
-            } else if (type == UUType.U_TYPE_VARCHAR) {
-                value[4] = new Short((short) java.sql.Types.VARCHAR);
-                value[5] = "VARCHAR";
-            } else if (type == UUType.U_TYPE_ENUM) {
-                value[4] = new Short((short) java.sql.Types.VARCHAR);
-                value[5] = "ENUM";
-            } else if (type == UUType.U_TYPE_NCHAR) {
-                value[4] = new Short((short) java.sql.Types.CHAR);
-                value[5] = "NCHAR";
-            } else if (type == UUType.U_TYPE_VARNCHAR) {
-                value[4] = new Short((short) java.sql.Types.VARCHAR);
-                value[5] = "NCHAR VARYING";
-            } else if (type == UUType.U_TYPE_SHORT) {
-                value[4] = new Short((short) java.sql.Types.SMALLINT);
-                value[5] = "SMALLINT";
-            } else if (type == UUType.U_TYPE_BIGINT) {
-                value[4] = new Short((short) java.sql.Types.BIGINT);
-                value[5] = "BIGINT";
-            } else if (type == UUType.U_TYPE_INT) {
-                value[4] = new Short((short) java.sql.Types.INTEGER);
-                value[5] = "INTEGER";
-            } else if (type == UUType.U_TYPE_NUMERIC) {
-                value[4] = new Short((short) java.sql.Types.NUMERIC);
-                value[5] = "NUMERIC";
-            } else if (type == UUType.U_TYPE_FLOAT) {
-                value[4] = new Short((short) java.sql.Types.REAL);
-                value[5] = "FLOAT";
-            } else if (type == UUType.U_TYPE_DOUBLE) {
-                value[4] = new Short((short) java.sql.Types.DOUBLE);
-                value[5] = "DOUBLE PRECISION";
-            } else if (type == UUType.U_TYPE_MONETARY) {
-                value[4] = new Short((short) java.sql.Types.DOUBLE);
-                value[5] = "MONETARY";
-            } else if (type == UUType.U_TYPE_TIME) {
-                value[4] = new Short((short) java.sql.Types.TIME);
-                value[5] = "TIME";
-            } else if (type == UUType.U_TYPE_DATE) {
-                value[4] = new Short((short) java.sql.Types.DATE);
-                value[5] = "DATE";
-            } else if (type == UUType.U_TYPE_TIMESTAMP) {
-                value[4] = new Short((short) java.sql.Types.TIMESTAMP);
-                value[5] = "TIMESTAMP";
-            } else if (type == UUType.U_TYPE_DATETIME) {
-                value[4] = new Short((short) java.sql.Types.TIMESTAMP);
-                value[5] = "DATETIME";
-            } else if (type == UUType.U_TYPE_OBJECT) {
-                value[4] = new Short((short) java.sql.Types.OTHER);
-                value[5] = "CLASS";
-            } else if (type == UUType.U_TYPE_SET) {
-                value[4] = new Short((short) java.sql.Types.OTHER);
-                value[5] = "SET";
-            } else if (type == UUType.U_TYPE_MULTISET) {
-                value[4] = new Short((short) java.sql.Types.OTHER);
-                value[5] = "MULTISET";
-            } else if (type == UUType.U_TYPE_SEQUENCE) {
-                value[4] = new Short((short) java.sql.Types.OTHER);
-                value[5] = "SEQUENCE";
-            } else if (type == UUType.U_TYPE_BFILE) {
-                value[4] = new Short((short) java.sql.Types.BLOB);
-                value[5] = u_con.brokerSpeaksV13() ? "BFILE" : "BLOB";
-            } else if (type == UUType.U_TYPE_CFILE) {
-                value[4] = new Short((short) java.sql.Types.CLOB);
-                value[5] = u_con.brokerSpeaksV13() ? "CFILE" : "CLOB";
-            } else if (type == UUType.U_TYPE_BLOB) {
-                value[4] = new Short((short) java.sql.Types.BLOB);
-                value[5] = "BLOB";
-            } else if (type == UUType.U_TYPE_CLOB) {
-                value[4] = new Short((short) java.sql.Types.CLOB);
-                value[5] = "CLOB";
-            } else if (type == UUType.U_TYPE_TIMESTAMPTZ) {
-                value[4] = new Short((short) java.sql.Types.TIMESTAMP);
-                value[5] = "TIMESTAMPTZ";
-            } else if (type == UUType.U_TYPE_TIMESTAMPLTZ) {
-                value[4] = new Short((short) java.sql.Types.TIMESTAMP);
-                value[5] = "TIMESTAMPLTZ";
-            } else if (type == UUType.U_TYPE_DATETIMETZ) {
-                value[4] = new Short((short) java.sql.Types.TIMESTAMP);
-                value[5] = "DATETIMETZ";
-            } else if (type == UUType.U_TYPE_DATETIMELTZ) {
-                value[4] = new Short((short) java.sql.Types.TIMESTAMP);
-                value[5] = "DATETIMELTZ";
-            } else if (type == UUType.U_TYPE_JSON) {
-                value[4] = new Short((short) java.sql.Types.VARCHAR);
-                value[5] = "JSON";
-            }
-
-            rs.addTuple(value);
-        }
-        us.close();
         endTransaction();
 
         rs.sortTuples(new CUBRIDComparator("getColumns"));
@@ -1787,9 +1712,6 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
         return rs;
     }
 
-    /*
-     * empty ResultSet
-     */
     public synchronized ResultSet getVersionColumns(String catalog, String schema, String table)
             throws SQLException {
         checkIsOpen();
@@ -1814,9 +1736,36 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
             UUType.U_TYPE_SHORT,
             UUType.U_TYPE_SHORT
         };
-        boolean[] nullable = {true, false, false, false, false, false, false, false};
+        boolean[] nullable = {true, false, false, false, false, true, false, false};
+        CUBRIDResultSetWithoutQuery rs =
+                new CUBRIDResultSetWithoutQuery(8, types, names, nullable, null);
 
-        return new CUBRIDResultSetWithoutQuery(8, types, names, nullable, null);
+        if (table == null || !con.supportsExtendedSchemaInfo()) {
+            return rs;
+        }
+
+        String tableName = schema == null ? table : schema + "." + table;
+        try (UStatement us =
+                requestSchemaInfo(
+                        USchType.SCH_ATTRIBUTE, tableName, null, null, ATTR_NAME_PATTERN_MATCH)) {
+            Object[] value = new Object[8];
+            value[7] = (short) versionColumnNotPseudo;
+            for (int i = 0; nextSchemaInfoRow(us, i); i++) {
+                if (us.getInt(ATTR_HAS_ON_UPDATE) != 1) {
+                    continue;
+                }
+                int type = us.getInt(ATTR_DOMAIN);
+                value[1] = us.getString(ATTR_NAME);
+                value[2] = columnDataType(type);
+                value[3] = columnTypeName(type);
+                value[4] = us.getInt(ATTR_PRECISION);
+                value[6] = (short) us.getInt(ATTR_SCALE);
+                rs.addTuple(value);
+            }
+        }
+        endTransaction();
+
+        return rs;
     }
 
     public synchronized ResultSet getPrimaryKeys(String catalog, String schema, String table)
@@ -3004,24 +2953,12 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
         }
     }
 
-    private UStatement requestRoutines(
-            int type, String schemaPattern, String namePattern, String columnNamePattern, byte flag)
+    private UStatement requestSchemaInfo(int type, String arg1, String arg2, String arg3, byte flag)
             throws SQLException {
-        if (!con.isSchemaSupported() || u_con.brokerProtocolVersion() < UConnection.PROTOCOL_V13) {
-            return null;
-        }
-
         synchronized (u_con) {
             UStatement us;
             try {
-                us =
-                        u_con.getSchemaInfo(
-                                type,
-                                schemaPattern,
-                                namePattern,
-                                columnNamePattern,
-                                flag,
-                                shard_id);
+                us = u_con.getSchemaInfo(type, arg1, arg2, arg3, flag, shard_id);
             } catch (IllegalArgumentException e) {
                 throw con.createCUBRIDException(u_con.createConnectError(e));
             }
@@ -3038,7 +2975,7 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
         }
     }
 
-    private boolean nextRoutineRow(UStatement us, int index) throws SQLException {
+    private boolean nextSchemaInfoRow(UStatement us, int index) throws SQLException {
         us.moveCursor(index, UStatement.CURSOR_SET);
         if (us.getRecentError().getErrorCode() != UErrorCode.ER_NO_ERROR) {
             return false;
@@ -3141,6 +3078,124 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
                 return "CLASS";
             default:
                 return catalogType;
+        }
+    }
+
+    private static short columnDataType(int type) {
+        switch (type) {
+            case UUType.U_TYPE_BIT:
+                return Types.BINARY;
+            case UUType.U_TYPE_VARBIT:
+                return Types.VARBINARY;
+            case UUType.U_TYPE_CHAR:
+            case UUType.U_TYPE_NCHAR:
+                return Types.CHAR;
+            case UUType.U_TYPE_VARCHAR:
+            case UUType.U_TYPE_ENUM:
+            case UUType.U_TYPE_VARNCHAR:
+            case UUType.U_TYPE_JSON:
+                return Types.VARCHAR;
+            case UUType.U_TYPE_SHORT:
+                return Types.SMALLINT;
+            case UUType.U_TYPE_BIGINT:
+                return Types.BIGINT;
+            case UUType.U_TYPE_INT:
+                return Types.INTEGER;
+            case UUType.U_TYPE_NUMERIC:
+                return Types.NUMERIC;
+            case UUType.U_TYPE_FLOAT:
+                return Types.REAL;
+            case UUType.U_TYPE_DOUBLE:
+            case UUType.U_TYPE_MONETARY:
+                return Types.DOUBLE;
+            case UUType.U_TYPE_TIME:
+                return Types.TIME;
+            case UUType.U_TYPE_DATE:
+                return Types.DATE;
+            case UUType.U_TYPE_TIMESTAMP:
+            case UUType.U_TYPE_DATETIME:
+            case UUType.U_TYPE_TIMESTAMPTZ:
+            case UUType.U_TYPE_TIMESTAMPLTZ:
+            case UUType.U_TYPE_DATETIMETZ:
+            case UUType.U_TYPE_DATETIMELTZ:
+                return Types.TIMESTAMP;
+            case UUType.U_TYPE_BFILE:
+            case UUType.U_TYPE_BLOB:
+                return Types.BLOB;
+            case UUType.U_TYPE_CFILE:
+            case UUType.U_TYPE_CLOB:
+                return Types.CLOB;
+            default:
+                return Types.OTHER;
+        }
+    }
+
+    private String columnTypeName(int type) {
+        switch (type) {
+            case UUType.U_TYPE_BIT:
+                return "BIT";
+            case UUType.U_TYPE_VARBIT:
+                return "BIT VARYING";
+            case UUType.U_TYPE_CHAR:
+                return "CHAR";
+            case UUType.U_TYPE_VARCHAR:
+                return "VARCHAR";
+            case UUType.U_TYPE_ENUM:
+                return "ENUM";
+            case UUType.U_TYPE_NCHAR:
+                return "NCHAR";
+            case UUType.U_TYPE_VARNCHAR:
+                return "NCHAR VARYING";
+            case UUType.U_TYPE_SHORT:
+                return "SMALLINT";
+            case UUType.U_TYPE_BIGINT:
+                return "BIGINT";
+            case UUType.U_TYPE_INT:
+                return "INTEGER";
+            case UUType.U_TYPE_NUMERIC:
+                return "NUMERIC";
+            case UUType.U_TYPE_FLOAT:
+                return "FLOAT";
+            case UUType.U_TYPE_DOUBLE:
+                return "DOUBLE PRECISION";
+            case UUType.U_TYPE_MONETARY:
+                return "MONETARY";
+            case UUType.U_TYPE_TIME:
+                return "TIME";
+            case UUType.U_TYPE_DATE:
+                return "DATE";
+            case UUType.U_TYPE_TIMESTAMP:
+                return "TIMESTAMP";
+            case UUType.U_TYPE_DATETIME:
+                return "DATETIME";
+            case UUType.U_TYPE_OBJECT:
+                return "CLASS";
+            case UUType.U_TYPE_SET:
+                return "SET";
+            case UUType.U_TYPE_MULTISET:
+                return "MULTISET";
+            case UUType.U_TYPE_SEQUENCE:
+                return "SEQUENCE";
+            case UUType.U_TYPE_BFILE:
+                return u_con.brokerSpeaksV13() ? "BFILE" : "BLOB";
+            case UUType.U_TYPE_CFILE:
+                return u_con.brokerSpeaksV13() ? "CFILE" : "CLOB";
+            case UUType.U_TYPE_BLOB:
+                return "BLOB";
+            case UUType.U_TYPE_CLOB:
+                return "CLOB";
+            case UUType.U_TYPE_TIMESTAMPTZ:
+                return "TIMESTAMPTZ";
+            case UUType.U_TYPE_TIMESTAMPLTZ:
+                return "TIMESTAMPLTZ";
+            case UUType.U_TYPE_DATETIMETZ:
+                return "DATETIMETZ";
+            case UUType.U_TYPE_DATETIMELTZ:
+                return "DATETIMELTZ";
+            case UUType.U_TYPE_JSON:
+                return "JSON";
+            default:
+                return "";
         }
     }
 
@@ -3284,22 +3339,22 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
         CUBRIDResultSetWithoutQuery rs =
                 new CUBRIDResultSetWithoutQuery(17, types, names, nullable, null);
 
+        if (!con.supportsExtendedSchemaInfo()) {
+            return rs;
+        }
+
         try (UStatement us =
-                requestRoutines(
+                requestSchemaInfo(
                         USchType.SCH_FUNCTION_COLUMNS,
                         schemaPattern,
                         functionNamePattern,
                         columnNamePattern,
                         (byte) 7)) {
-            if (us == null) {
-                return rs;
-            }
-
             Object[] value = new Object[17];
             value[10] = (short) 10;
             value[11] = (short) functionNullable;
             value[15] = "YES";
-            for (int i = 0; nextRoutineRow(us, i); i++) {
+            for (int i = 0; nextSchemaInfoRow(us, i); i++) {
                 String mode = us.getString(4);
                 String dataType = us.getString(5);
 
@@ -3345,20 +3400,20 @@ public class CUBRIDDatabaseMetaData implements DatabaseMetaData {
         CUBRIDResultSetWithoutQuery rs =
                 new CUBRIDResultSetWithoutQuery(6, types, names, nullable, null);
 
+        if (!con.supportsExtendedSchemaInfo()) {
+            return rs;
+        }
+
         try (UStatement us =
-                requestRoutines(
+                requestSchemaInfo(
                         USchType.SCH_FUNCTIONS,
                         schemaPattern,
                         functionNamePattern,
                         null,
                         (byte) 3)) {
-            if (us == null) {
-                return rs;
-            }
-
             Object[] value = new Object[6];
             value[4] = (short) functionNoTable;
-            for (int i = 0; nextRoutineRow(us, i); i++) {
+            for (int i = 0; nextSchemaInfoRow(us, i); i++) {
                 value[1] = us.getString(0);
                 value[2] = us.getString(1);
                 value[3] = us.getString(2);

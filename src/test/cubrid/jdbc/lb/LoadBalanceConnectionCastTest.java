@@ -300,7 +300,7 @@ public final class LoadBalanceConnectionCastTest {
                         + " lobStreamFailure(IOException), prepare(String, byte),"
                         + " removeStatement(Statement), streamAbort(), streamData(byte[]),"
                         + " streamData(byte[], int, int), streamEnd(), streamInit(int, byte[]),"
-                        + " takeSeqReader(Closeable)]",
+                        + " supportsExtendedSchemaInfo(), takeSeqReader(Closeable)]",
                 packagePrivate.toString());
     }
 

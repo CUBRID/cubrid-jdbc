@@ -848,6 +848,12 @@ public class CUBRIDConnection implements Connection {
         }
     }
 
+    boolean supportsExtendedSchemaInfo() throws SQLException {
+        /* isSchemaSupported() also connects a lazy connection, whose broker version is unknown
+         * until then, and is false for a gateway */
+        return isSchemaSupported() && u_con.brokerSpeaksV13();
+    }
+
     private void checkSavepointSupported() throws SQLException {
         if (!isSavepointTopologySupported()) {
             throw new SQLFeatureNotSupportedException(
@@ -1517,7 +1523,7 @@ public class CUBRIDConnection implements Connection {
     /* JDK 1.7 */
     public synchronized String getSchema() throws SQLException {
         checkIsOpen();
-        if (!isSchemaSupported() || u_con.brokerProtocolVersion() < UConnection.PROTOCOL_V13) {
+        if (!supportsExtendedSchemaInfo()) {
             return null;
         }
 

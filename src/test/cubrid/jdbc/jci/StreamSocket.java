@@ -113,6 +113,16 @@ public final class StreamSocket extends UConnection {
         queue(reply(0, body));
     }
 
+    /** As {@link #replyNext(byte[])}, with this result code. */
+    public void replyNext(final int resultCode, final byte[] body) {
+        replies.reset();
+        queue(reply(resultCode, body));
+    }
+
+    public void thenReply(final int resultCode, final byte[] body) {
+        queue(reply(resultCode, body));
+    }
+
     /**
      * As {@link #replyNext(byte[])}, the reply reporting a transaction open or not with these
      * additional flags; the last reply's CAS info stays until the request reads it.

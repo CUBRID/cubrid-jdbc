@@ -1819,7 +1819,7 @@ public abstract class UConnection {
     public synchronized boolean supportSchema() {
         errorHandler = new UError(this);
 
-        /* XA, DataSource and useLazyConnection ask for metadata before the handshake. */
+        /* XA and useLazyConnection ask for metadata before the handshake. */
         if (protocolVersion == 0 && isClosed == false) {
             try {
                 setBeginTime();

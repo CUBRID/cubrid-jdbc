@@ -107,18 +107,29 @@ public final class InvalidPortTest {
     }
 
     @Test
-    public void firstRequestOfADataSource() throws Exception {
+    public void portOfADataSource() {
         for (int port : new int[] {99999, -1}) {
-            Connection plain = withPort(new CUBRIDDataSource(), port).getConnection();
-            Connection pooled =
-                    withPort(new CUBRIDConnectionPoolDataSource(), port)
-                            .getPooledConnection()
-                            .getConnection();
+            CUBRIDDataSource plain = withPort(new CUBRIDDataSource(), port);
+            CUBRIDConnectionPoolDataSource pooled =
+                    withPort(new CUBRIDConnectionPoolDataSource(), port);
+
+            SQLException plainError = assertThrows(SQLException.class, () -> plain.getConnection());
+            SQLException pooledError =
+                    assertThrows(SQLException.class, () -> pooled.getPooledConnection());
+
+            assertEquals(CUBRIDJDBCErrorCode.invalid_url, plainError.getErrorCode());
+            assertTrue(plainError.getMessage(), plainError.getMessage().endsWith(":" + port));
+            assertEquals(CUBRIDJDBCErrorCode.invalid_url, pooledError.getErrorCode());
+            assertTrue(pooledError.getMessage(), pooledError.getMessage().endsWith(":" + port));
+        }
+    }
+
+    @Test
+    public void firstRequestOfAnXADataSource() throws Exception {
+        for (int port : new int[] {99999, -1}) {
             Connection xa =
                     withPort(new CUBRIDXADataSource(), port).getXAConnection().getConnection();
 
-            assertCannotConnect(() -> plain.createStatement().executeQuery("SELECT 1"));
-            assertCannotConnect(() -> pooled.createStatement().executeQuery("SELECT 1"));
             assertCannotConnect(() -> xa.createStatement().executeQuery("SELECT 1"));
         }
     }

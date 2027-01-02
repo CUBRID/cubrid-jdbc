@@ -1816,8 +1816,10 @@ public abstract class UConnection {
         return false;
     }
 
-    /* Some connections, such as XA ones, connect only at the first request, and the broker tells
-     * what it supports at connect. */
+    /**
+     * Some connections, such as XA ones, connect only at the first request, and the broker tells
+     * what it supports at connect.
+     */
     public synchronized void connectIfNeverConnected() {
         errorHandler = new UError(this);
 

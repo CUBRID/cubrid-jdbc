@@ -73,7 +73,7 @@ class CUBRIDInternalLobUpload {
     private static final int CONFIG_VERSION = 1;
     private static final int CHUNK_SIZE = 1024 * 1024;
     /* what is read from the caller's stream at a time: made for each value, small ones too */
-    private static final int READ_SIZE = UInternalLobValue.VALUE_MAX;
+    static final int READ_SIZE = UInternalLobValue.VALUE_MAX;
 
     private final CUBRIDConnection conn;
     private final boolean blob;

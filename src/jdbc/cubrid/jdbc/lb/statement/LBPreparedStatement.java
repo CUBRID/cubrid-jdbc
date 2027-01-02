@@ -569,15 +569,21 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
         parameterBinder.recordSetBlob(parameterIndex, x);
     }
 
-    // Core writes the stream to a LOB that this connection's createBlob() makes, in the setter,
-    // and binds that LOB through setBlob(int, Blob).
+    // A stream can be read only once, but the value is bound at execute, and possibly again, so a
+    // LOB with its content is recorded.
+    @Override
     public void setBlob(int parameterIndex, InputStream inputStream, long length)
             throws SQLException {
-        super.setBlob(parameterIndex, inputStream, length);
+        checkIsOpen();
+        if (length < 0) {
+            throw LbExceptions.negativeLength();
+        }
+        setBlob(parameterIndex, inputStream == null ? null : copyToBlob(inputStream, length));
     }
 
+    @Override
     public void setBlob(int parameterIndex, InputStream inputStream) throws SQLException {
-        super.setBlob(parameterIndex, inputStream);
+        setBlob(parameterIndex, inputStream, Long.MAX_VALUE);
     }
 
     public void setClob(int parameterIndex, Clob x) throws SQLException {
@@ -585,12 +591,18 @@ public class LBPreparedStatement extends CUBRIDPreparedStatement {
         parameterBinder.recordSetClob(parameterIndex, x);
     }
 
+    @Override
     public void setClob(int parameterIndex, Reader reader, long length) throws SQLException {
-        super.setClob(parameterIndex, reader, length);
+        checkIsOpen();
+        if (length < 0) {
+            throw LbExceptions.negativeLength();
+        }
+        setClob(parameterIndex, reader == null ? null : copyToClob(reader, length));
     }
 
+    @Override
     public void setClob(int parameterIndex, Reader reader) throws SQLException {
-        super.setClob(parameterIndex, reader);
+        setClob(parameterIndex, reader, Long.MAX_VALUE);
     }
 
     public void setArray(int parameterIndex, Array x) throws SQLException {

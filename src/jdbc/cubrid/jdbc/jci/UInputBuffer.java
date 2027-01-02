@@ -484,7 +484,7 @@ class UInputBuffer {
     CUBRIDBfile readBfile(int packedLobHandleSize, CUBRIDConnection conn) throws UJciException {
         try {
             byte[] packedLobHandle = readBytes(packedLobHandleSize);
-            return new CUBRIDBfile(conn, packedLobHandle, true);
+            return new CUBRIDBfile(conn, packedLobHandle, true, uconn.brokerSpeaksV13());
         } catch (Exception e) {
             throw uconn.createJciException(UErrorCode.ER_UNKNOWN, e);
         }
@@ -493,7 +493,12 @@ class UInputBuffer {
     CUBRIDCfile readCfile(int packedLobHandleSize, CUBRIDConnection conn) throws UJciException {
         try {
             byte[] packedLobHandle = readBytes(packedLobHandleSize);
-            return new CUBRIDCfile(conn, packedLobHandle, conn.getUConnection().getCharset(), true);
+            return new CUBRIDCfile(
+                    conn,
+                    packedLobHandle,
+                    conn.getUConnection().getCharset(),
+                    true,
+                    uconn.brokerSpeaksV13());
         } catch (Exception e) {
             throw uconn.createJciException(UErrorCode.ER_UNKNOWN, e);
         }

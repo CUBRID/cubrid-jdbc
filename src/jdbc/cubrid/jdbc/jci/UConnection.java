@@ -1816,10 +1816,13 @@ public abstract class UConnection {
         return false;
     }
 
-    public synchronized boolean supportSchema() {
+    /**
+     * Some connections, such as XA ones, connect only at the first request, and the broker tells
+     * what it supports at connect.
+     */
+    public synchronized void connectIfNeverConnected() {
         errorHandler = new UError(this);
 
-        /* XA and useLazyConnection ask for metadata before the handshake. */
         if (protocolVersion == 0 && isClosed == false) {
             try {
                 setBeginTime();
@@ -1834,7 +1837,9 @@ public abstract class UConnection {
                 e.toUError(errorHandler);
             }
         }
+    }
 
+    public boolean supportSchema() {
         return isConnectedToCubrid() && protocolVersion >= PROTOCOL_V11;
     }
 

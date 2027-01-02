@@ -833,9 +833,15 @@ public class CUBRIDConnection implements Connection {
 
     boolean isSchemaSupported() throws SQLException {
         synchronized (u_con) {
-            boolean support;
+            connectIfNeverConnected();
+            return u_con.supportSchema();
+        }
+    }
+
+    private void connectIfNeverConnected() throws SQLException {
+        synchronized (u_con) {
             try {
-                support = u_con.supportSchema();
+                u_con.connectIfNeverConnected();
             } catch (IllegalArgumentException e) {
                 throw createCUBRIDException(u_con.createConnectError(e));
             }
@@ -843,8 +849,6 @@ public class CUBRIDConnection implements Connection {
             if (recentError.getErrorCode() != UErrorCode.ER_NO_ERROR) {
                 throw createCUBRIDException(recentError);
             }
-
-            return support;
         }
     }
 
@@ -957,6 +961,7 @@ public class CUBRIDConnection implements Connection {
      * external LOB, its only BLOB. */
     public Blob createBlob() throws SQLException {
         checkIsOpen();
+        connectIfNeverConnected();
         if (!u_con.brokerSpeaksV13()) {
             return new CUBRIDBfile(this);
         }
@@ -967,6 +972,7 @@ public class CUBRIDConnection implements Connection {
     /* JDK 1.6. Held and sent like createBlob (). */
     public Clob createClob() throws SQLException {
         checkIsOpen();
+        connectIfNeverConnected();
         if (!u_con.brokerSpeaksV13()) {
             return new CUBRIDCfile(this, getUConnection().getCharset());
         }
@@ -990,6 +996,7 @@ public class CUBRIDConnection implements Connection {
     }
 
     private void checkBrokerHasFileLob() throws SQLException {
+        connectIfNeverConnected();
         synchronized (u_con) {
             if (!u_con.refuseFileLob()) {
                 return;

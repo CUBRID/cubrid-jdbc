@@ -30,6 +30,8 @@
 
 package cubrid.jdbc.jci;
 
+import cubrid.jdbc.driver.CUBRIDBfile;
+import cubrid.jdbc.driver.CUBRIDCfile;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
@@ -63,6 +65,8 @@ public final class StreamSocket extends UConnection {
 
     private IllegalArgumentException reconnectRefusal;
 
+    private int protocolVersionAtConnect;
+
     /**
      * @param protocolVersion the protocol version the CAS reported at connect
      * @param additionalFlags the additional-flag byte of the CAS's last reply
@@ -78,6 +82,17 @@ public final class StreamSocket extends UConnection {
         deferred_close_handle = new Vector<Integer>();
         pooled_ustmts = new Vector<UStatement>();
         report(additionalFlags);
+    }
+
+    /**
+     * A connection that connects only at its first request.
+     *
+     * @param protocolVersion the protocol version the CAS will report at connect
+     */
+    public static StreamSocket neverConnected(final int protocolVersion) throws IOException {
+        StreamSocket socket = new StreamSocket(0, 0);
+        socket.protocolVersionAtConnect = protocolVersion;
+        return socket;
     }
 
     /** The CAS info of the last reply: a transaction is open, with these additional flags. */
@@ -299,6 +314,16 @@ public final class StreamSocket extends UConnection {
         return rollbacks;
     }
 
+    public CUBRIDBfile readBfile(final byte[] packedLobHandle) throws IOException, UJciException {
+        replyNext(packedLobHandle);
+        return new UInputBuffer(input, this).readBfile(packedLobHandle.length, cubridcon);
+    }
+
+    public CUBRIDCfile readCfile(final byte[] packedLobHandle) throws IOException, UJciException {
+        replyNext(packedLobHandle);
+        return new UInputBuffer(input, this).readCfile(packedLobHandle.length, cubridcon);
+    }
+
     @Override
     protected void checkReconnect() throws IOException {
         if (needReconnection && reconnectFailure != null) {
@@ -306,6 +331,9 @@ public final class StreamSocket extends UConnection {
         }
         if (needReconnection && reconnectRefusal != null) {
             throw reconnectRefusal;
+        }
+        if (protocolVersion == 0) {
+            protocolVersion = protocolVersionAtConnect;
         }
     }
 

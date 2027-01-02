@@ -300,7 +300,7 @@ public final class CaughtExceptionCauseTest {
     public void theDriverErrorIsTheCauseOfAFailedBlobStreamRead() throws Exception {
         StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V12, 0);
         CUBRIDConnection conn = new CUBRIDConnection(socket, "jdbc:cubrid:stream", "dba");
-        InputStream in = new CUBRIDBfile(conn, packedLobHandle(10), true).getBinaryStream();
+        InputStream in = new CUBRIDBfile(conn, packedLobHandle(10), true, true).getBinaryStream();
         IOException failure = new IOException("the connection broke");
         socket.failNextReply(failure);
 
@@ -342,7 +342,8 @@ public final class CaughtExceptionCauseTest {
     public void theDriverErrorIsTheCauseOfAFailedClobAsciiStreamRead() throws Exception {
         StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V12, 0);
         CUBRIDConnection conn = new CUBRIDConnection(socket, "jdbc:cubrid:stream", "dba");
-        InputStream in = new CUBRIDCfile(conn, packedLobHandle(10), "UTF-8", true).getAsciiStream();
+        InputStream in =
+                new CUBRIDCfile(conn, packedLobHandle(10), "UTF-8", true, true).getAsciiStream();
         IOException failure = new IOException("the connection broke");
         socket.failNextReply(failure);
 
@@ -384,7 +385,9 @@ public final class CaughtExceptionCauseTest {
     public void theDriverErrorIsTheCauseOfAFailedClobReaderRead() throws Exception {
         StreamSocket socket = new StreamSocket(UConnection.PROTOCOL_V12, 0);
         CUBRIDConnection conn = new CUBRIDConnection(socket, "jdbc:cubrid:stream", "dba");
-        Reader in = new CUBRIDCfile(conn, packedLobHandle(10), "UTF-8", true).getCharacterStream();
+        Reader in =
+                new CUBRIDCfile(conn, packedLobHandle(10), "UTF-8", true, true)
+                        .getCharacterStream();
         IOException failure = new IOException("the connection broke");
         socket.failNextReply(failure);
 

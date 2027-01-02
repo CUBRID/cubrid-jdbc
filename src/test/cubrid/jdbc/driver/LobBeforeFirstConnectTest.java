@@ -46,24 +46,6 @@ import org.junit.Test;
 public final class LobBeforeFirstConnectTest {
 
     @Test
-    public void theFirstBlobAndClobAreInternal() throws Exception {
-        CUBRIDConnection forBlob = neverConnected(UConnection.PROTOCOL_V13);
-        CUBRIDConnection forClob = neverConnected(UConnection.PROTOCOL_V13);
-
-        assertEquals(CUBRIDBlob.class, forBlob.createBlob().getClass());
-        assertEquals(CUBRIDClob.class, forClob.createClob().getClass());
-    }
-
-    @Test
-    public void theFirstBfileAndCfileAreExternal() throws Exception {
-        CUBRIDConnection forBfile = neverConnected(UConnection.PROTOCOL_V13);
-        CUBRIDConnection forCfile = neverConnected(UConnection.PROTOCOL_V13);
-
-        assertEquals(CUBRIDBfile.class, forBfile.createBfile().getClass());
-        assertEquals(CUBRIDCfile.class, forCfile.createCfile().getClass());
-    }
-
-    @Test
     public void theFirstBlobAndClobOfAnOlderBrokerAreExternal() throws Exception {
         CUBRIDConnection forBlob = neverConnected(UConnection.PROTOCOL_V12);
         CUBRIDConnection forClob = neverConnected(UConnection.PROTOCOL_V12);

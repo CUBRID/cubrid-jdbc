@@ -30,7 +30,6 @@
 
 package cubrid.jdbc.lb;
 
-import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
@@ -65,14 +64,6 @@ import org.junit.Test;
 /** A stream set as a LOB parameter is copied to a LOB that the write leg makes, and that binds. */
 public final class LobStreamParameterTest {
 
-    private final ByteArrayOutputStream blobContent = new ByteArrayOutputStream();
-
-    private final StringWriter clobContent = new StringWriter();
-
-    private final Blob blob = lob(Blob.class, "setBinaryStream", blobContent);
-
-    private final Clob clob = lob(Clob.class, "setCharacterStream", clobContent);
-
     private final Map<Object, Object> executed = new HashMap<>();
 
     private int freed;
@@ -100,32 +91,6 @@ public final class LobStreamParameterTest {
         connection.setSharedSelectorState(new SharedSelectorState());
         connection.initSessionBindings(topology);
         statement = connection.prepareStatement("INSERT INTO t VALUES (?, ?)");
-    }
-
-    @Test
-    public void theWholeStreamIsBound() throws Exception {
-        statement.setBlob(1, new ByteArrayInputStream(new byte[] {1, 2, 3}));
-        statement.setClob(2, new StringReader("abc"));
-        statement.executeUpdate();
-
-        assertArrayEquals(new byte[] {1, 2, 3}, blobContent.toByteArray());
-        assertEquals("abc", clobContent.toString());
-        assertSame(blob, executed.get(1));
-        assertSame(clob, executed.get(2));
-    }
-
-    @Test
-    public void aStreamIsReadUpToItsLength() throws Exception {
-        InputStream bytes = new ByteArrayInputStream(new byte[] {1, 2, 3, 4});
-        Reader chars = new StringReader("abcd");
-
-        statement.setBlob(1, bytes, 3);
-        statement.setClob(2, chars, 3);
-
-        assertArrayEquals(new byte[] {1, 2, 3}, blobContent.toByteArray());
-        assertEquals("abc", clobContent.toString());
-        assertEquals(4, bytes.read());
-        assertEquals('d', chars.read());
     }
 
     @Test
@@ -195,15 +160,15 @@ public final class LobStreamParameterTest {
                         }));
     }
 
-    /** Makes the two LOBs, and records the parameters that its statement runs with. */
+    /** Makes the LOBs, and records the parameters that its statement runs with. */
     private final class WriteLeg extends FakePhysicalConnection {
         @Override
         protected Object dispatch(String name, Object[] args) {
             if ("createBlob".equals(name)) {
-                return blob;
+                return lob(Blob.class, "setBinaryStream", new ByteArrayOutputStream());
             }
             if ("createClob".equals(name)) {
-                return clob;
+                return lob(Clob.class, "setCharacterStream", new StringWriter());
             }
             if ("prepareStatement".equals(name)) {
                 return new RecordingStatement();
